@@ -214,12 +214,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             color: Colors.orange),
                         title: Text('${item['date']} (${item['note'] ?? ''})'),
                         subtitle: Text('補假期限：${item['deadline_date']}'),
-                        trailing: Text(
-                          daysLeft >= 0 ? '剩 $daysLeft 日' : '已逾期',
-                          style: TextStyle(
-                            color: daysLeft <= 7 ? Colors.red : Colors.teal,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              daysLeft >= 0 ? '剩 $daysLeft 日' : '已逾期',
+                              style: TextStyle(
+                                color: daysLeft <= 7 ? Colors.red : Colors.teal,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: () => _markAsCompensated(item['id'] as int),
+                              child: const Text('已補假'),
+                            ),
+                          ],
                         ),
                       );
                     },
@@ -228,5 +238,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _markAsCompensated(int recordId) async {
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now(),
+      firstDate: DateTime(2025),
+      lastDate: DateTime(2028),
+    );
+    if (pickedDate == null) return;
+
+    final dateStr = DateFormat('yyyy-MM-dd').format(pickedDate);
+    await DbHelper.instance.markLeaveCompensated(recordId, dateStr);
+    await _loadPendingCompensations();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已標記於 $dateStr 補假')),
+      );
+    }
   }
 }

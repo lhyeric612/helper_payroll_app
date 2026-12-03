@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'core/providers/helper_provider.dart';
-import 'features/payroll/payslip_preview_screen.dart';
+import 'core/services/notification_service.dart';
 import 'features/calendar/calendar_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
+import 'features/payroll/payroll_screen.dart';
 import 'features/profile_tools/profile_tools_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await NotificationService.instance.init();
   runApp(const ProviderScope(child: HelperPayrollApp()));
 }
 
@@ -39,20 +41,13 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
   @override
   Widget build(BuildContext context) {
-    final profile = ref.watch(helperProfileProvider);
-
     final List<Widget> pages = [
       DashboardScreen(
         onGoToCalendar: () => setState(() => _currentIndex = 1),
         onGoToPayroll: () => setState(() => _currentIndex = 2),
       ),
       const CalendarScreen(),
-      PayslipPreviewScreen(
-        helperName: profile.name,
-        payMonth: '2026-12',
-        baseSalary: profile.monthlySalary,
-        foodAllowance: profile.foodAllowance,
-      ),
+      const PayrollScreen(),
       const ProfileToolsScreen(),
     ];
 

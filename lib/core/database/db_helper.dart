@@ -24,7 +24,7 @@ class DbHelper {
     );
   }
 
-  Future _createDB(Database db, int version) async {
+  Future<void> _createDB(Database db, int version) async {
     // 1. 姐姐基本資料表
     await db.execute('''
       CREATE TABLE helpers (
@@ -75,7 +75,7 @@ class DbHelper {
     return await db.insert('helpers', row);
   }
 
-  Future<List> getHelpers() async {
+  Future<List<Map<String, dynamic>>> getHelpers() async {
     final db = await instance.database;
     return await db.query('helpers');
   }
@@ -85,7 +85,7 @@ class DbHelper {
     return await db.insert('leave_records', row);
   }
 
-  Future<List> getPendingCompensations(int helperId) async {
+  Future<List<Map<String, dynamic>>> getPendingCompensations(int helperId) async {
     final db = await instance.database;
     return await db.query(
       'leave_records',
@@ -101,7 +101,7 @@ class DbHelper {
   }
 
   /// 讀取第一位僱員資料
-  Future? getFirstHelper() async {
+  Future<Map<String, dynamic>?> getFirstHelper() async {
     final db = await instance.database;
     final res = await db.query('helpers', limit: 1);
     if (res.isNotEmpty) return res.first;
@@ -122,5 +122,64 @@ class DbHelper {
         whereArgs: [existing['id']],
       );
     }
+  }
+
+  /// 標記假期為「已補假」
+  Future<int> markLeaveCompensated(int id, String compensatedDate) async {
+    final db = await instance.database;
+    return await db.update(
+      'leave_records',
+      {
+        'is_compensated': 1,
+        'compensated_date': compensatedDate,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 讀取過往出糧紀錄（由新到舊）
+  Future<List<Map<String, dynamic>>> getPayrollHistory(int helperId) async {
+    final db = await instance.database;
+    return await db.query(
+      'payroll_records',
+      where: 'helper_id = ?',
+      whereArgs: [helperId],
+      orderBy: 'pay_month DESC, id DESC',
+    );
+  }
+
+  /// 檢查指定月份是否已有出糧紀錄
+  Future getPayrollByMonth(int helperId, String payMonth) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'payroll_records',
+      where: 'helper_id = ? AND pay_month = ?',
+      whereArgs: [helperId, payMonth],
+      limit: 1,
+    );
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
+  /// 更新現有出糧紀錄
+  Future<int> updatePayroll(int id, Map<String, dynamic> row) async {
+    final db = await instance.database;
+    return await db.update(
+      'payroll_records',
+      row,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 刪除指定出糧紀錄
+  Future<int> deletePayroll(int id) async {
+    final db = await instance.database;
+    return await db.delete(
+      'payroll_records',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 }

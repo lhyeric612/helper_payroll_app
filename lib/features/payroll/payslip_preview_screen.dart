@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screenshot/screenshot.dart';
@@ -39,9 +40,26 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
     );
     if (imageBytes == null) return;
 
+    if (kIsWeb) {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              imageBytes,
+              mimeType: 'image/png',
+              name: 'payslip_${widget.payMonth}.png',
+            ),
+          ],
+          text: 'Payslip for ${widget.payMonth} (${widget.helperName})',
+        ),
+      );
+      return;
+    }
+
     final directory = await getTemporaryDirectory();
-    final imagePath =
-        await File('${directory.path}/payslip_${widget.payMonth}.png').create(recursive: true);
+    final imagePath = await File(
+      '${directory.path}/payslip_${widget.payMonth}.png',
+    ).create(recursive: true);
     await imagePath.writeAsBytes(imageBytes);
 
     await SharePlus.instance.share(
