@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
@@ -19,7 +21,7 @@ class DbHelper {
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -38,7 +40,8 @@ class DbHelper {
         rest_day_of_week INTEGER NOT NULL,
         visa_expiry TEXT,
         annual_leave_days INTEGER DEFAULT 7,
-        renewal_count INTEGER DEFAULT 0
+        renewal_count INTEGER DEFAULT 0,
+        pay_day INTEGER DEFAULT 28
       )
     ''');
 
@@ -93,6 +96,9 @@ class DbHelper {
       await db.execute("ALTER TABLE payroll_records ADD COLUMN unpaid_leave_days REAL DEFAULT 0");
       await db.execute("ALTER TABLE payroll_records ADD COLUMN unpaid_leave_deduction REAL DEFAULT 0");
     }
+    if (oldVersion < 7) {
+      await db.execute("ALTER TABLE helpers ADD COLUMN pay_day INTEGER DEFAULT 28");
+    }
   }
 
   Future<int> insertHelper(Map<String, dynamic> row) async {
@@ -108,6 +114,31 @@ class DbHelper {
   Future<int> insertLeaveRecord(Map<String, dynamic> row) async {
     final db = await instance.database;
     return await db.insert('leave_records', row);
+  }
+
+  /// 從 assets/holidays.json 讀取並自動匯入香港法定勞工假期（防重複）
+  Future<void> importStatutoryHolidays(int helperId) async {
+    final db = await instance.database;
+    final String jsonString = await rootBundle.loadString('assets/holidays.json');
+    final Map<String, dynamic> holidays = json.decode(jsonString) as Map<String, dynamic>;
+
+    for (final entry in holidays.entries) {
+      final existing = await db.query(
+        'leave_records',
+        where: 'helper_id = ? AND date = ? AND type = ?',
+        whereArgs: [helperId, entry.key, 'STATUTORY'],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await db.insert('leave_records', {
+          'helper_id': helperId,
+          'date': entry.key,
+          'type': 'STATUTORY',
+          'is_compensated': 1,
+          'note': entry.value.toString(),
+        });
+      }
+    }
   }
 
   /// 讀取所有假期紀錄（用於日曆標記顯示）
@@ -159,6 +190,17 @@ class DbHelper {
       'leave_records',
       where: 'helper_id = ? AND type = ? AND date LIKE ?',
       whereArgs: [helperId, 'UNPAID', '$payMonth-%'],
+    );
+    return res.length;
+  }
+
+  /// 計算指定月份已登記的加班 (OT) 日數 (payMonth 格式: 'yyyy-MM')
+  Future<int> getOvertimeCountByMonth(int helperId, String payMonth) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'leave_records',
+      where: 'helper_id = ? AND type = ? AND date LIKE ?',
+      whereArgs: [helperId, 'OT', '$payMonth-%'],
     );
     return res.length;
   }

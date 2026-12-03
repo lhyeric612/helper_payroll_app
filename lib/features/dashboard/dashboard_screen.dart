@@ -19,7 +19,6 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   final int _helperId = 1;
-  final int _payDayOfMonth = 28;
 
   List<Map<String, dynamic>> _pendingCompensations = [];
   int _usedAnnualLeaveDays = 0;
@@ -44,13 +43,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
   }
 
-  int _daysUntilNextPayday() {
+  int _daysUntilNextPayday(int payDayOfMonth) {
     final now = DateTime.now();
-    DateTime nextPayday = DateTime(now.year, now.month, _payDayOfMonth);
-    if (now.isAfter(nextPayday)) {
-      nextPayday = DateTime(now.year, now.month + 1, _payDayOfMonth);
+    final today = DateTime(now.year, now.month, now.day);
+    final maxDaysInMonth = DateTime(now.year, now.month + 1, 0).day;
+    final clampedDay = payDayOfMonth > maxDaysInMonth ? maxDaysInMonth : payDayOfMonth;
+
+    DateTime nextPayday = DateTime(now.year, now.month, clampedDay);
+    if (today.isAfter(nextPayday)) {
+      final nextMonthMax = DateTime(now.year, now.month + 2, 0).day;
+      final nextClampedDay = payDayOfMonth > nextMonthMax ? nextMonthMax : payDayOfMonth;
+      nextPayday = DateTime(now.year, now.month + 1, nextClampedDay);
     }
-    return nextPayday.difference(DateTime(now.year, now.month, now.day)).inDays;
+    return nextPayday.difference(today).inDays;
   }
 
   @override
@@ -58,7 +63,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final profile = ref.watch(helperProfileProvider);
     final annualLeaveDays = profile.annualLeaveDays;
     final remainingAnnualLeave = annualLeaveDays - _usedAnnualLeaveDays;
-    final daysToPayday = _daysUntilNextPayday();
+    final daysToPayday = _daysUntilNextPayday(profile.payDay);
 
     return Scaffold(
       appBar: AppBar(

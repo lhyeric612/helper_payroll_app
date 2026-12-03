@@ -26,7 +26,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
   void initState() {
     super.initState();
     _loadHistory();
-    _syncUnpaidLeaveForMonth();
+    _syncCalendarDataForMonth();
   }
 
   Future<void> _loadHistory() async {
@@ -36,16 +36,22 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     }
   }
 
-  /// 從日曆讀取當月已登記的無薪假日數，並自動計算扣款金額
-  Future<void> _syncUnpaidLeaveForMonth() async {
+  /// 從日曆讀取當月已登記的加班 (OT) 及無薪假日數，並自動計算金額
+  Future<void> _syncCalendarDataForMonth() async {
     final payMonthStr = DateFormat('yyyy-MM').format(_selectedMonth);
+    final otDays = await DbHelper.instance.getOvertimeCountByMonth(1, payMonthStr);
     final unpaidDays = await DbHelper.instance.getUnpaidLeaveCountByMonth(1, payMonthStr);
     final dailyRate = ref.read(helperProfileProvider).dailyRate;
 
     if (mounted) {
+      final otPay = otDays * dailyRate;
+      _overtimeDaysController.text = otDays.toString();
+      _overtimePayController.text = otPay == 0 ? '0' : otPay.toStringAsFixed(1);
+
       final deduction = unpaidDays * dailyRate;
       _unpaidDaysController.text = unpaidDays.toString();
       _unpaidDeductionController.text = deduction == 0 ? '0' : deduction.toStringAsFixed(1);
+
       setState(() {});
     }
   }
@@ -65,25 +71,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     setState(() {
       _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + offset);
     });
-    _syncUnpaidLeaveForMonth();
-  }
-
-  void _onOvertimeDaysChanged(String value, double dailyRate) {
-    final days = double.tryParse(value) ?? 0;
-    final calculatedPay = days * dailyRate;
-    _overtimePayController.text = calculatedPay == 0
-        ? '0'
-        : calculatedPay.toStringAsFixed(1);
-    setState(() {});
-  }
-
-  void _onUnpaidDaysChanged(String value, double dailyRate) {
-    final days = double.tryParse(value) ?? 0;
-    final calculatedDeduction = days * dailyRate;
-    _unpaidDeductionController.text = calculatedDeduction == 0
-        ? '0'
-        : calculatedDeduction.toStringAsFixed(1);
-    setState(() {});
+    _syncCalendarDataForMonth();
   }
 
   Future<void> _savePayrollRecord(HelperProfile profile) async {
@@ -184,8 +172,8 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.sync),
-            tooltip: '同步日曆無薪假',
-            onPressed: _syncUnpaidLeaveForMonth,
+            tooltip: '同步日曆加班及無薪假',
+            onPressed: _syncCalendarDataForMonth,
           ),
         ],
       ),
@@ -232,59 +220,63 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                   _infoRow('基本月薪 Basic Salary', profile.monthlySalary),
                   _infoRow('膳食津貼 Food Allowance', profile.foodAllowance),
                   const SizedBox(height: 12),
-                  // 加班日數 & 加班金額
+                  // 加班日數 & 加班金額 (Read-only，由日曆自動同步)
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: _overtimeDaysController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          readOnly: true,
+                          decoration: InputDecoration(
                             labelText: '加班日數',
-                            border: OutlineInputBorder(),
+                            border: const OutlineInputBorder(),
+                            filled: true,
+                            fillColor: Colors.grey.shade100,
                           ),
-                          onChanged: (val) => _onOvertimeDaysChanged(val, profile.dailyRate),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: TextField(
                           controller: _overtimePayController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          readOnly: true,
+                          decoration: InputDecoration(
                             labelText: '加班 (HK\$)',
-                            border: OutlineInputBorder(),
+                            border: const OutlineInputBorder(),
+                            filled: true,
+                            fillColor: Colors.grey.shade100,
                           ),
-                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
-                  // 無薪假日數 & 無薪假扣款
+                  // 無薪假日數 & 無薪假扣款 (Read-only，由日曆自動同步)
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: _unpaidDaysController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          readOnly: true,
+                          decoration: InputDecoration(
                             labelText: '無薪假日數',
-                            border: OutlineInputBorder(),
+                            border: const OutlineInputBorder(),
+                            filled: true,
+                            fillColor: Colors.grey.shade100,
                           ),
-                          onChanged: (val) => _onUnpaidDaysChanged(val, profile.dailyRate),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: TextField(
                           controller: _unpaidDeductionController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          readOnly: true,
+                          decoration: InputDecoration(
                             labelText: '無薪假扣款 (HK\$)',
-                            border: OutlineInputBorder(),
+                            border: const OutlineInputBorder(),
+                            filled: true,
+                            fillColor: Colors.grey.shade100,
                           ),
-                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                     ],

@@ -11,6 +11,7 @@ class HelperProfile {
   final DateTime startDate;
   final int annualLeaveDays;
   final int renewalCount;
+  final int payDay;
 
   const HelperProfile({
     required this.fullName,
@@ -22,6 +23,7 @@ class HelperProfile {
     required this.startDate,
     required this.annualLeaveDays,
     required this.renewalCount,
+    required this.payDay,
   });
 
   factory HelperProfile.defaultProfile() {
@@ -35,6 +37,7 @@ class HelperProfile {
       startDate: DateTime(2024, 6, 15),
       annualLeaveDays: 7,
       renewalCount: 0,
+      payDay: 28,
     );
   }
 }
@@ -60,6 +63,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
         startDate: DateTime.tryParse(data['start_date'] as String) ?? DateTime(2024, 6, 15),
         annualLeaveDays: (data['annual_leave_days'] as int?) ?? 7,
         renewalCount: (data['renewal_count'] as int?) ?? 0,
+        payDay: (data['pay_day'] as int?) ?? 28,
       );
     }
   }
@@ -74,6 +78,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
     required String visaExpiry,
     required int annualLeaveDays,
     required int renewalCount,
+    required int payDay,
   }) async {
     await DbHelper.instance.saveFirstHelper({
       'full_name': fullName,
@@ -86,6 +91,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
       'visa_expiry': visaExpiry,
       'annual_leave_days': annualLeaveDays,
       'renewal_count': renewalCount,
+      'pay_day': payDay,
     });
 
     state = HelperProfile(
@@ -98,6 +104,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
       startDate: startDate,
       annualLeaveDays: annualLeaveDays,
       renewalCount: renewalCount,
+      payDay: payDay,
     );
   }
 }

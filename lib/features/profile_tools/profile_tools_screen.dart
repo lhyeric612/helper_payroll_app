@@ -24,6 +24,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
   late DateTime _contractDate;
   late DateTime _visaExpiry;
   late int _renewalCount;
+  late int _payDay;
 
   Timer? _debounce;
 
@@ -53,13 +54,13 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
     _visaExpiry = DateTime.tryParse(profile.visaExpiry) ??
         DateTime(_contractDate.year + 2, _contractDate.month, _contractDate.day);
     _renewalCount = profile.renewalCount;
+    _payDay = profile.payDay;
 
     final autoLeave = _calculateAnnualLeave(_yearsOfService);
     _annualLeaveController = TextEditingController(
       text: autoLeave.toString(),
     );
 
-    // 最後工作日預設根據簽約日期自動計算 (+2 年)
     _lastWorkDate = DateTime(
       _contractDate.year + 2,
       _contractDate.month,
@@ -183,6 +184,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
       visaExpiry: DateFormat('yyyy-MM-dd').format(_visaExpiry),
       annualLeaveDays: annualLeaveDays,
       renewalCount: _renewalCount,
+      payDay: _payDay,
     );
 
     // 計算到期日前 3 個月並排程續約提醒
@@ -330,14 +332,42 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _foodController,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => _scheduleAutoSave(),
-                    decoration: const InputDecoration(
-                      labelText: '膳食津貼 (HK\$)',
-                      border: OutlineInputBorder(),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _foodController,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => _scheduleAutoSave(),
+                          decoration: const InputDecoration(
+                            labelText: '膳食津貼 (HK\$)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _payDay,
+                          decoration: const InputDecoration(
+                            labelText: '出糧日 Pay Day',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: List.generate(31, (i) => i + 1)
+                              .map((day) => DropdownMenuItem(
+                                    value: day,
+                                    child: Text('每月 $day 日'),
+                                  ))
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _payDay = val);
+                              _autoSaveProfile();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   ListTile(
@@ -352,7 +382,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
                   ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('簽證到期日 Visa Expiry (自動 +2 年，可手動改)'),
+                    title: const Text('簽證到期日 Visa Expiry'),
                     subtitle: Text(DateFormat('yyyy-MM-dd').format(_visaExpiry)),
                     trailing: const Icon(Icons.edit_calendar),
                     onTap: () => _pickDate(
@@ -369,7 +399,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
                     keyboardType: TextInputType.number,
                     onChanged: (_) => _scheduleAutoSave(),
                     decoration: const InputDecoration(
-                      labelText: '年假設定 Annual Leave (日，按年期自動計算)',
+                      labelText: '年假設定 Annual Leave',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -421,7 +451,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
                 children: [
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('最後工作日 Last Working Day (自動按合約，可手動改)'),
+                    title: const Text('最後工作日 Last Working Day'),
                     subtitle: Text(DateFormat('yyyy-MM-dd').format(_lastWorkDate)),
                     trailing: const Icon(Icons.calendar_today),
                     onTap: () => _pickDate(
@@ -433,7 +463,7 @@ class _ProfileToolsScreenState extends ConsumerState<ProfileToolsScreen> {
                     controller: _unusedLeaveController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
-                      labelText: '未放有薪年假日數 Unused Annual Leave (日)',
+                      labelText: '未放有薪年假日數 Unused Annual Leave',
                       border: OutlineInputBorder(),
                     ),
                   ),

@@ -15,6 +15,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   final int _helperId = 1;
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
+  CalendarFormat _calendarFormat = CalendarFormat.month;
 
   Map<String, List<Map<String, dynamic>>> _eventsByDate = {};
   List<Map<String, dynamic>> _pendingCompensations = [];
@@ -22,7 +23,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
   @override
   void initState() {
     super.initState();
-    _loadCalendarData();
+    _initAndLoad();
+  }
+
+  Future<void> _initAndLoad() async {
+    await DbHelper.instance.importStatutoryHolidays(_helperId);
+    await _loadCalendarData();
   }
 
   Future<void> _loadCalendarData() async {
@@ -33,6 +39,20 @@ class _CalendarScreenState extends State<CalendarScreen> {
     for (final item in allLeaves) {
       final dateKey = item['date'] as String;
       grouped.putIfAbsent(dateKey, () => []).add(item);
+
+      if (item['type'] == 'WORK_ON_HOLIDAY' &&
+          item['is_compensated'] == 1 &&
+          item['compensated_date'] != null &&
+          (item['compensated_date'] as String).isNotEmpty) {
+        final compDate = item['compensated_date'] as String;
+        grouped.putIfAbsent(compDate, () => []).add({
+          'id': item['id'],
+          'date': compDate,
+          'type': 'COMPENSATED',
+          'note': '補回 ${item['date']} 假期',
+          'is_virtual_comp': true,
+        });
+      }
     }
 
     if (mounted) {
@@ -56,6 +76,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
         return '病假';
       case 'UNPAID':
         return '無薪假';
+      case 'OT':
+        return '加班 OT';
+      case 'COMPENSATED':
+        return '補假日';
       case 'STATUTORY':
         return '勞工假';
       case 'REST_DAY':
@@ -75,6 +99,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
         return Colors.blue;
       case 'UNPAID':
         return Colors.grey.shade700;
+      case 'OT':
+        return Colors.redAccent;
+      case 'COMPENSATED':
+        return Colors.indigo;
       case 'STATUTORY':
         return Colors.purple;
       case 'REST_DAY':
@@ -97,20 +125,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: Text('登記假期 ($dateStr)'),
+              title: Text('登記假期 / 加班 ($dateStr)'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   DropdownButtonFormField<String>(
                     value: selectedType,
                     decoration: const InputDecoration(
-                      labelText: '假期類型',
+                      labelText: '類型',
                       border: OutlineInputBorder(),
                     ),
                     items: const [
                       DropdownMenuItem(value: 'ANNUAL', child: Text('有薪年假 Annual Leave')),
                       DropdownMenuItem(value: 'SICK', child: Text('病假 Sick Leave')),
                       DropdownMenuItem(value: 'UNPAID', child: Text('無薪假 Unpaid Leave')),
+                      DropdownMenuItem(value: 'OT', child: Text('加班 OT Day')),
+                      DropdownMenuItem(value: 'COMPENSATED', child: Text('補假日 Compensated Leave')),
                       DropdownMenuItem(value: 'STATUTORY', child: Text('勞工假 Statutory Holiday')),
                       DropdownMenuItem(value: 'REST_DAY', child: Text('休息日 Rest Day')),
                       DropdownMenuItem(
@@ -188,7 +218,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已刪除假期紀錄')),
+      const SnackBar(content: Text('已刪除紀錄')),
     );
   }
 
@@ -218,7 +248,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('假期日曆 Leave Calendar'),
+        title: const Text('月曆 Calendar'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -229,7 +259,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddLeaveDialog,
         icon: const Icon(Icons.add),
-        label: const Text('登記假期'),
+        label: const Text('登記假期 / OT'),
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 80),
@@ -238,6 +268,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
             firstDay: DateTime(2020),
             lastDay: DateTime(2035),
             focusedDay: _focusedDay,
+            calendarFormat: _calendarFormat,
+            onFormatChanged: (format) {
+              setState(() {
+                _calendarFormat = format;
+              });
+            },
             selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
             eventLoader: _getEventsForDay,
             onDaySelected: (selectedDay, focusedDay) {
@@ -288,6 +324,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 _legendItem('年假', Colors.teal),
                 _legendItem('病假', Colors.blue),
                 _legendItem('無薪假', Colors.grey.shade700),
+                _legendItem('OT日', Colors.redAccent),
+                _legendItem('補假日', Colors.indigo),
                 _legendItem('勞工假', Colors.purple),
                 _legendItem('待補假', Colors.orange),
               ],
@@ -299,7 +337,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text(
-              '$selectedDateStr 假期紀錄',
+              '$selectedDateStr 紀錄',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ),
@@ -308,8 +346,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
               padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Card(
                 child: ListTile(
-                  title: Text('當日無假期紀錄'),
-                  subtitle: Text('點擊右下角「登記假期」新增'),
+                  title: Text('當日無紀錄'),
+                  subtitle: Text('點擊右下角「登記假期 / OT」新增'),
                 ),
               ),
             )
@@ -318,6 +356,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               final type = item['type'] as String;
               final note = (item['note'] as String?) ?? '';
               final color = _leaveTypeColor(type);
+              final isVirtual = item['is_virtual_comp'] == true;
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                 child: Card(
@@ -328,10 +367,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     ),
                     title: Text(_leaveTypeLabel(type)),
                     subtitle: note.isNotEmpty ? Text(note) : null,
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      onPressed: () => _deleteLeave(item['id'] as int),
-                    ),
+                    trailing: isVirtual
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            onPressed: () => _deleteLeave(item['id'] as int),
+                          ),
                   ),
                 ),
               );
