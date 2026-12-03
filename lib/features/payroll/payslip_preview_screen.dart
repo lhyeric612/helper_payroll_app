@@ -11,6 +11,8 @@ class PayslipPreviewScreen extends StatefulWidget {
   final String payMonth;
   final double baseSalary;
   final double foodAllowance;
+  final double overtimePay;
+  final double unpaidLeaveDeduction;
   final double bonus;
   final double deduction;
 
@@ -20,6 +22,8 @@ class PayslipPreviewScreen extends StatefulWidget {
     required this.payMonth,
     required this.baseSalary,
     required this.foodAllowance,
+    this.overtimePay = 0,
+    this.unpaidLeaveDeduction = 0,
     this.bonus = 0,
     this.deduction = 0,
   });
@@ -32,7 +36,12 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
   final ScreenshotController _screenshotController = ScreenshotController();
 
   double get netPay =>
-      widget.baseSalary + widget.foodAllowance + widget.bonus - widget.deduction;
+      widget.baseSalary +
+      widget.foodAllowance +
+      widget.overtimePay +
+      widget.bonus -
+      widget.unpaidLeaveDeduction -
+      widget.deduction;
 
   Future<void> _sharePayslip() async {
     final Uint8List? imageBytes = await _screenshotController.capture(
@@ -103,8 +112,12 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
                     const Divider(height: 24),
                     _buildAmountRow('基本月薪 Basic Salary', widget.baseSalary),
                     _buildAmountRow('膳食津貼 Food Allowance', widget.foodAllowance),
+                    if (widget.overtimePay > 0)
+                      _buildAmountRow('加班費 Overtime Pay', widget.overtimePay),
                     if (widget.bonus > 0)
                       _buildAmountRow('額外津貼/補水 Bonus', widget.bonus),
+                    if (widget.unpaidLeaveDeduction > 0)
+                      _buildAmountRow('無薪假扣款 Unpaid Leave', -widget.unpaidLeaveDeduction),
                     if (widget.deduction > 0)
                       _buildAmountRow('扣減項目 Deduction', -widget.deduction),
                     const Divider(height: 24),

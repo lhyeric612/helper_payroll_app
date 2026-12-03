@@ -19,47 +19,52 @@ class DbHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 6,
       onCreate: _createDB,
+      onUpgrade: _upgradeDB,
     );
   }
 
   Future<void> _createDB(Database db, int version) async {
-    // 1. 姐姐基本資料表
     await db.execute('''
       CREATE TABLE helpers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT DEFAULT '',
         name TEXT NOT NULL,
         start_date TEXT NOT NULL,
         monthly_salary REAL NOT NULL,
+        daily_rate REAL DEFAULT 166.3,
         food_allowance REAL NOT NULL,
-        rest_day_of_week INTEGER NOT NULL, -- 1=Mon ... 7=Sun
-        visa_expiry TEXT
+        rest_day_of_week INTEGER NOT NULL,
+        visa_expiry TEXT,
+        annual_leave_days INTEGER DEFAULT 7,
+        renewal_count INTEGER DEFAULT 0
       )
     ''');
 
-    // 2. 假期與補假紀錄表
     await db.execute('''
       CREATE TABLE leave_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         helper_id INTEGER NOT NULL,
         date TEXT NOT NULL,
-        type TEXT NOT NULL, -- 'ANNUAL', 'STATUTORY', 'REST_DAY', 'SICK', 'WORK_ON_HOLIDAY'
-        is_compensated INTEGER DEFAULT 0, -- 0=未補假, 1=已補假
+        type TEXT NOT NULL,
+        is_compensated INTEGER DEFAULT 0,
         compensated_date TEXT,
         deadline_date TEXT,
         note TEXT
       )
     ''');
 
-    // 3. 糧單紀錄表
     await db.execute('''
       CREATE TABLE payroll_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         helper_id INTEGER NOT NULL,
-        pay_month TEXT NOT NULL, -- e.g. '2026-12'
+        pay_month TEXT NOT NULL,
         base_salary REAL NOT NULL,
         food_allowance REAL NOT NULL,
+        overtime_pay REAL DEFAULT 0,
+        unpaid_leave_days REAL DEFAULT 0,
+        unpaid_leave_deduction REAL DEFAULT 0,
         bonus REAL DEFAULT 0,
         deduction REAL DEFAULT 0,
         net_pay REAL NOT NULL,
@@ -69,7 +74,27 @@ class DbHelper {
     ''');
   }
 
-  // --- CRUD 範例 ---
+  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute("ALTER TABLE helpers ADD COLUMN full_name TEXT DEFAULT ''");
+      await db.execute("ALTER TABLE helpers ADD COLUMN hourly_rate REAL DEFAULT 20.8");
+    }
+    if (oldVersion < 3) {
+      await db.execute("ALTER TABLE helpers ADD COLUMN daily_rate REAL DEFAULT 166.3");
+    }
+    if (oldVersion < 4) {
+      await db.execute("ALTER TABLE payroll_records ADD COLUMN overtime_pay REAL DEFAULT 0");
+    }
+    if (oldVersion < 5) {
+      await db.execute("ALTER TABLE helpers ADD COLUMN annual_leave_days INTEGER DEFAULT 7");
+      await db.execute("ALTER TABLE helpers ADD COLUMN renewal_count INTEGER DEFAULT 0");
+    }
+    if (oldVersion < 6) {
+      await db.execute("ALTER TABLE payroll_records ADD COLUMN unpaid_leave_days REAL DEFAULT 0");
+      await db.execute("ALTER TABLE payroll_records ADD COLUMN unpaid_leave_deduction REAL DEFAULT 0");
+    }
+  }
+
   Future<int> insertHelper(Map<String, dynamic> row) async {
     final db = await instance.database;
     return await db.insert('helpers', row);
@@ -85,6 +110,27 @@ class DbHelper {
     return await db.insert('leave_records', row);
   }
 
+  /// 讀取所有假期紀錄（用於日曆標記顯示）
+  Future<List<Map<String, dynamic>>> getAllLeaveRecords(int helperId) async {
+    final db = await instance.database;
+    return await db.query(
+      'leave_records',
+      where: 'helper_id = ?',
+      whereArgs: [helperId],
+      orderBy: 'date DESC, id DESC',
+    );
+  }
+
+  /// 刪除指定假期紀錄
+  Future<int> deleteLeaveRecord(int id) async {
+    final db = await instance.database;
+    return await db.delete(
+      'leave_records',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<List<Map<String, dynamic>>> getPendingCompensations(int helperId) async {
     final db = await instance.database;
     return await db.query(
@@ -95,12 +141,33 @@ class DbHelper {
     );
   }
 
+  /// 計算指定年份已放的年假日數
+  Future<int> getUsedAnnualLeaveCount(int helperId, int year) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'leave_records',
+      where: 'helper_id = ? AND type = ? AND date LIKE ?',
+      whereArgs: [helperId, 'ANNUAL', '$year-%'],
+    );
+    return res.length;
+  }
+
+  /// 計算指定月份已登記的無薪假日數 (payMonth 格式: 'yyyy-MM')
+  Future<int> getUnpaidLeaveCountByMonth(int helperId, String payMonth) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'leave_records',
+      where: 'helper_id = ? AND type = ? AND date LIKE ?',
+      whereArgs: [helperId, 'UNPAID', '$payMonth-%'],
+    );
+    return res.length;
+  }
+
   Future<int> insertPayroll(Map<String, dynamic> row) async {
     final db = await instance.database;
     return await db.insert('payroll_records', row);
   }
 
-  /// 讀取第一位僱員資料
   Future<Map<String, dynamic>?> getFirstHelper() async {
     final db = await instance.database;
     final res = await db.query('helpers', limit: 1);
@@ -108,7 +175,6 @@ class DbHelper {
     return null;
   }
 
-  /// 更新（或首次新增）第一位僱員資料
   Future<void> saveFirstHelper(Map<String, dynamic> row) async {
     final db = await instance.database;
     final existing = await getFirstHelper();
@@ -124,7 +190,6 @@ class DbHelper {
     }
   }
 
-  /// 標記假期為「已補假」
   Future<int> markLeaveCompensated(int id, String compensatedDate) async {
     final db = await instance.database;
     return await db.update(
@@ -138,7 +203,6 @@ class DbHelper {
     );
   }
 
-  /// 讀取過往出糧紀錄（由新到舊）
   Future<List<Map<String, dynamic>>> getPayrollHistory(int helperId) async {
     final db = await instance.database;
     return await db.query(
@@ -149,8 +213,7 @@ class DbHelper {
     );
   }
 
-  /// 檢查指定月份是否已有出糧紀錄
-  Future getPayrollByMonth(int helperId, String payMonth) async {
+  Future<Map<String, dynamic>?> getPayrollByMonth(int helperId, String payMonth) async {
     final db = await instance.database;
     final res = await db.query(
       'payroll_records',
@@ -162,7 +225,6 @@ class DbHelper {
     return null;
   }
 
-  /// 更新現有出糧紀錄
   Future<int> updatePayroll(int id, Map<String, dynamic> row) async {
     final db = await instance.database;
     return await db.update(
@@ -173,7 +235,6 @@ class DbHelper {
     );
   }
 
-  /// 刪除指定出糧紀錄
   Future<int> deletePayroll(int id) async {
     final db = await instance.database;
     return await db.delete(

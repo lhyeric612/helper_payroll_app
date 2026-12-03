@@ -15,6 +15,10 @@ class PayrollScreen extends ConsumerStatefulWidget {
 class _PayrollScreenState extends ConsumerState<PayrollScreen> {
   List<Map<String, dynamic>> _history = [];
   DateTime _selectedMonth = DateTime.now();
+  final _overtimeDaysController = TextEditingController(text: '0');
+  final _overtimePayController = TextEditingController(text: '0');
+  final _unpaidDaysController = TextEditingController(text: '0');
+  final _unpaidDeductionController = TextEditingController(text: '0');
   final _bonusController = TextEditingController(text: '0');
   final _deductionController = TextEditingController(text: '0');
 
@@ -22,6 +26,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
   void initState() {
     super.initState();
     _loadHistory();
+    _syncUnpaidLeaveForMonth();
   }
 
   Future<void> _loadHistory() async {
@@ -31,8 +36,26 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     }
   }
 
+  /// 從日曆讀取當月已登記的無薪假日數，並自動計算扣款金額
+  Future<void> _syncUnpaidLeaveForMonth() async {
+    final payMonthStr = DateFormat('yyyy-MM').format(_selectedMonth);
+    final unpaidDays = await DbHelper.instance.getUnpaidLeaveCountByMonth(1, payMonthStr);
+    final dailyRate = ref.read(helperProfileProvider).dailyRate;
+
+    if (mounted) {
+      final deduction = unpaidDays * dailyRate;
+      _unpaidDaysController.text = unpaidDays.toString();
+      _unpaidDeductionController.text = deduction == 0 ? '0' : deduction.toStringAsFixed(1);
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    _overtimeDaysController.dispose();
+    _overtimePayController.dispose();
+    _unpaidDaysController.dispose();
+    _unpaidDeductionController.dispose();
     _bonusController.dispose();
     _deductionController.dispose();
     super.dispose();
@@ -42,12 +65,39 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     setState(() {
       _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + offset);
     });
+    _syncUnpaidLeaveForMonth();
+  }
+
+  void _onOvertimeDaysChanged(String value, double dailyRate) {
+    final days = double.tryParse(value) ?? 0;
+    final calculatedPay = days * dailyRate;
+    _overtimePayController.text = calculatedPay == 0
+        ? '0'
+        : calculatedPay.toStringAsFixed(1);
+    setState(() {});
+  }
+
+  void _onUnpaidDaysChanged(String value, double dailyRate) {
+    final days = double.tryParse(value) ?? 0;
+    final calculatedDeduction = days * dailyRate;
+    _unpaidDeductionController.text = calculatedDeduction == 0
+        ? '0'
+        : calculatedDeduction.toStringAsFixed(1);
+    setState(() {});
   }
 
   Future<void> _savePayrollRecord(HelperProfile profile) async {
+    final overtimePay = double.tryParse(_overtimePayController.text) ?? 0;
+    final unpaidDays = double.tryParse(_unpaidDaysController.text) ?? 0;
+    final unpaidDeduction = double.tryParse(_unpaidDeductionController.text) ?? 0;
     final bonus = double.tryParse(_bonusController.text) ?? 0;
     final deduction = double.tryParse(_deductionController.text) ?? 0;
-    final netPay = profile.monthlySalary + profile.foodAllowance + bonus - deduction;
+    final netPay = profile.monthlySalary +
+        profile.foodAllowance +
+        overtimePay +
+        bonus -
+        unpaidDeduction -
+        deduction;
     final payMonthStr = DateFormat('yyyy-MM').format(_selectedMonth);
 
     final row = {
@@ -55,6 +105,9 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
       'pay_month': payMonthStr,
       'base_salary': profile.monthlySalary,
       'food_allowance': profile.foodAllowance,
+      'overtime_pay': overtimePay,
+      'unpaid_leave_days': unpaidDays,
+      'unpaid_leave_deduction': unpaidDeduction,
       'bonus': bonus,
       'deduction': deduction,
       'net_pay': netPay,
@@ -114,12 +167,28 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
   Widget build(BuildContext context) {
     final profile = ref.watch(helperProfileProvider);
     final payMonthStr = DateFormat('yyyy-MM').format(_selectedMonth);
+    final overtimePay = double.tryParse(_overtimePayController.text) ?? 0;
+    final unpaidDeduction = double.tryParse(_unpaidDeductionController.text) ?? 0;
     final bonus = double.tryParse(_bonusController.text) ?? 0;
     final deduction = double.tryParse(_deductionController.text) ?? 0;
-    final netPay = profile.monthlySalary + profile.foodAllowance + bonus - deduction;
+    final netPay = profile.monthlySalary +
+        profile.foodAllowance +
+        overtimePay +
+        bonus -
+        unpaidDeduction -
+        deduction;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('計糧 Payroll')),
+      appBar: AppBar(
+        title: const Text('計糧 Payroll'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.sync),
+            tooltip: '同步日曆無薪假',
+            onPressed: _syncUnpaidLeaveForMonth,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -163,6 +232,65 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                   _infoRow('基本月薪 Basic Salary', profile.monthlySalary),
                   _infoRow('膳食津貼 Food Allowance', profile.foodAllowance),
                   const SizedBox(height: 12),
+                  // 加班日數 & 加班金額
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _overtimeDaysController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: '加班日數',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (val) => _onOvertimeDaysChanged(val, profile.dailyRate),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _overtimePayController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: '加班 (HK\$)',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  // 無薪假日數 & 無薪假扣款
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _unpaidDaysController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: '無薪假日數',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (val) => _onUnpaidDaysChanged(val, profile.dailyRate),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _unpaidDeductionController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: '無薪假扣款 (HK\$)',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  // 花紅/補水 & 扣款
                   Row(
                     children: [
                       Expanded(
@@ -225,6 +353,8 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                     payMonth: payMonthStr,
                     baseSalary: profile.monthlySalary,
                     foodAllowance: profile.foodAllowance,
+                    overtimePay: overtimePay,
+                    unpaidLeaveDeduction: unpaidDeduction,
                     bonus: bonus,
                     deduction: deduction,
                   ),
@@ -256,6 +386,9 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
             )
           else
             ..._history.map((item) {
+              final itemOvertimePay = (item['overtime_pay'] as num?)?.toDouble() ?? 0;
+              final itemUnpaidDeduction =
+                  (item['unpaid_leave_deduction'] as num?)?.toDouble() ?? 0;
               final itemBonus = (item['bonus'] as num?)?.toDouble() ?? 0;
               final itemDeduction = (item['deduction'] as num?)?.toDouble() ?? 0;
               final itemNetPay = (item['net_pay'] as num).toDouble();
@@ -292,6 +425,8 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                           payMonth: item['pay_month'] as String,
                           baseSalary: (item['base_salary'] as num).toDouble(),
                           foodAllowance: (item['food_allowance'] as num).toDouble(),
+                          overtimePay: itemOvertimePay,
+                          unpaidLeaveDeduction: itemUnpaidDeduction,
                           bonus: itemBonus,
                           deduction: itemDeduction,
                         ),

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
-import '../../core/utils/payroll_calculator.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   final VoidCallback onGoToCalendar;
@@ -23,6 +22,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   final int _payDayOfMonth = 28;
 
   List<Map<String, dynamic>> _pendingCompensations = [];
+  int _usedAnnualLeaveDays = 0;
 
   @override
   void initState() {
@@ -32,8 +32,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   Future<void> _loadDashboardData() async {
     final pending = await DbHelper.instance.getPendingCompensations(_helperId);
+    final usedLeave = await DbHelper.instance.getUsedAnnualLeaveCount(
+      _helperId,
+      DateTime.now().year,
+    );
     if (mounted) {
-      setState(() => _pendingCompensations = List.from(pending));
+      setState(() {
+        _pendingCompensations = List<Map<String, dynamic>>.from(pending);
+        _usedAnnualLeaveDays = usedLeave;
+      });
     }
   }
 
@@ -49,10 +56,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(helperProfileProvider);
-    final annualLeaveDays = PayrollCalculator.getAnnualLeaveEntitlement(
-      profile.startDate,
-      DateTime.now(),
-    );
+    final annualLeaveDays = profile.annualLeaveDays;
+    final remainingAnnualLeave = annualLeaveDays - _usedAnnualLeaveDays;
     final daysToPayday = _daysUntilNextPayday();
 
     return Scaffold(
@@ -104,6 +109,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             label: '本年度年假',
                             value: '$annualLeaveDays 日',
                             icon: Icons.beach_access_outlined,
+                          ),
+                        ),
+                        Expanded(
+                          child: _StatItem(
+                            label: '淨餘年假',
+                            value: '$remainingAnnualLeave 日',
+                            icon: Icons.event_available_outlined,
                           ),
                         ),
                       ],
@@ -209,17 +221,23 @@ class _StatItem extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, color: Colors.teal, size: 28),
-        const SizedBox(width: 10),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-          ],
+        Icon(icon, color: Colors.teal, size: 26),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                value,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
         ),
       ],
     );
