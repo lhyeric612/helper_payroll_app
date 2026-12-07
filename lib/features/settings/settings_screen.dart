@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
 import '../../core/providers/subscription_provider.dart';
@@ -10,8 +11,60 @@ import '../../core/widgets/pro_badge.dart';
 import '../subscription/paywall_sheet.dart';
 import 'helper_list_screen.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  bool _autoBackupEnabled = true;
+  String _appVersion = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAutoBackupSetting();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAutoBackupSetting() async {
+    final enabled = await BackupService.isAutoBackupEnabled();
+    if (mounted) {
+      setState(() => _autoBackupEnabled = enabled);
+    }
+  }
+
+  Future<void> _loadAppVersion() async {
+    final info = await PackageInfo.fromPlatform();
+    if (mounted) {
+      setState(() {
+        _appVersion = 'v${info.version} (${info.buildNumber})';
+      });
+    }
+  }
+
+  void _showAboutDialog(
+    BuildContext context,
+    String Function(String, String, String) t,
+  ) {
+    showAboutDialog(
+      context: context,
+      applicationName: t('外傭計糧助手', '外佣计薪助手', 'Helper Payroll'),
+      applicationVersion: _appVersion.isEmpty ? 'v1.0.0' : _appVersion,
+      applicationIcon: const Icon(Icons.calculate_outlined, size: 40),
+      children: [
+        Text(
+          t(
+            '專為香港僱主設計的外傭薪酬、假期及電子簽名管理工具。',
+            '专为香港雇主设计的外佣薪酬、假期及电子签名管理工具。',
+            'A payroll, leave, and e-signature management tool designed for Hong Kong employers.',
+          ),
+        ),
+      ],
+    );
+  }
 
   String _backupPlatformLabel(AppStrings strings) {
     if (kIsWeb) return strings.backupPlatformSub('iCloud / Google Drive');
@@ -20,11 +73,24 @@ class SettingsScreen extends ConsumerWidget {
     return strings.backupLabel;
   }
 
-  void _showBackupDialog(BuildContext context) {
+  String _formatBackupTime(
+    DateTime? time,
+    String Function(String, String, String) t,
+  ) {
+    if (time == null) return t('尚未備份', '尚未备份', 'Never');
+    final y = time.year;
+    final m = time.month.toString().padLeft(2, '0');
+    final d = time.day.toString().padLeft(2, '0');
+    final hh = time.hour.toString().padLeft(2, '0');
+    final mm = time.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  Future<void> _showBackupDialog(BuildContext context) {
     final isApple = !kIsWeb && (Platform.isIOS || Platform.isMacOS);
     final cloudName = isApple ? 'iCloud' : 'Google Drive';
 
-    showDialog(
+    return showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
@@ -122,7 +188,7 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final notifier = ref.read(settingsProvider.notifier);
@@ -331,12 +397,71 @@ class SettingsScreen extends ConsumerWidget {
 
           // 3. 雲端備份
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.cloud_done_outlined),
-              title: Text(strings.backupLabel),
-              subtitle: Text(_backupPlatformLabel(strings)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _showBackupDialog(context),
+            child: Column(
+              children: [
+                FutureBuilder<DateTime?>(
+                  future: BackupService.getLastBackupTime(),
+                  builder: (context, snapshot) {
+                    final lastTimeText = _formatBackupTime(snapshot.data, t);
+                    return ListTile(
+                      leading: const Icon(Icons.cloud_done_outlined),
+                      title: Text(strings.backupLabel),
+                      subtitle: Text(
+                        '${_backupPlatformLabel(strings)}\n${t('上次備份：$lastTimeText', '上次备份：$lastTimeText', 'Last backup: $lastTimeText')}',
+                      ),
+                      isThreeLine: true,
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await _showBackupDialog(context);
+                        if (mounted) setState(() {});
+                      },
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(Icons.sync_outlined),
+                  title: Text(t('自動雲端備份', '自动云端备份', 'Auto Cloud Backup')),
+                  subtitle: Text(
+                    t(
+                      '每次出糧後或每日自動靜默同步',
+                      '每次发薪后或每日自动静默同步',
+                      'Auto-sync silently after payroll or daily',
+                    ),
+                  ),
+                  value: _autoBackupEnabled,
+                  onChanged: (val) async {
+                    setState(() => _autoBackupEnabled = val);
+                    await BackupService.setAutoBackupEnabled(val);
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 4. 關於與版本
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(t('關於', '关于', 'About')),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _showAboutDialog(context, t),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.tag),
+                  title: Text(t('版本', '版本', 'Version')),
+                  trailing: Text(
+                    _appVersion.isEmpty ? '...' : _appVersion,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

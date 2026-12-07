@@ -1,27 +1,49 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:icloud_storage/icloud_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../database/db_helper.dart';
 
 class BackupService {
   static const String _dbFileName = 'helper_payroll.db';
-
-  // TODO: 換成你喺 Xcode Signing & Capabilities 設定嘅 iCloud Container ID
   static const String _iCloudContainerId = 'iCloud.com.ericlai.helperpayroll';
+  static const String _lastBackupKey = 'last_auto_backup_ms';
+  static const String _autoBackupEnabledKey = 'auto_backup_enabled';
 
   static bool _googleInitialized = false;
+  static bool _isAutoBackingUp = false;
   static const List<String> _driveScopes = [drive.DriveApi.driveAppdataScope];
 
   static Future<String> _getDbPath() async {
     final dbFolder = await getDatabasesPath();
     return p.join(dbFolder, _dbFileName);
+  }
+
+  /// 讀取自動備份開關狀態（預設為開啟 true）
+  static Future<bool> isAutoBackupEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_autoBackupEnabledKey) ?? true;
+  }
+
+  /// 設定自動備份開關狀態
+  static Future<void> setAutoBackupEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_autoBackupEnabledKey, enabled);
+  }
+
+  /// 讀取上次成功備份時間（未曾備份過則回傳 null）
+  static Future<DateTime?> getLastBackupTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ms = prefs.getInt(_lastBackupKey);
+    if (ms == null || ms == 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
   /// 一鍵備份至雲端 (iOS/macOS -> iCloud, Android -> Google Drive)
@@ -40,17 +62,73 @@ class BackupService {
     try {
       if (Platform.isIOS || Platform.isMacOS) {
         await _uploadToICloud(tempUploadPath);
-        return true;
       } else if (Platform.isAndroid) {
         await _uploadToGoogleDrive(tempUploadPath);
-        return true;
+      } else {
+        return false;
       }
-      return false;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_lastBackupKey, DateTime.now().millisecondsSinceEpoch);
+      return true;
     } finally {
       final tempFile = File(tempUploadPath);
       if (await tempFile.exists()) {
         await tempFile.delete();
       }
+    }
+  }
+
+  /// 靜默自動備份
+  /// [force] 為 true 時（例如出糧後）強制執行；為 false 時（例如開 App）檢查是否超過 24 小時
+  static Future<void> autoBackup({bool force = false}) async {
+    if (kIsWeb || _isAutoBackingUp) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isEnabled = prefs.getBool(_autoBackupEnabledKey) ?? true;
+      if (!isEnabled) return;
+
+      final lastMs = prefs.getInt(_lastBackupKey) ?? 0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+      // 如果唔係強制備份，且距離上次備份未夠 24 小時，就跳過
+      if (!force &&
+          (nowMs - lastMs) < const Duration(hours: 24).inMilliseconds) {
+        return;
+      }
+
+      _isAutoBackingUp = true;
+
+      final dbPath = await _getDbPath();
+      final dbFile = File(dbPath);
+      if (!await dbFile.exists()) return;
+
+      final tempDir = await getTemporaryDirectory();
+      final tempUploadPath = p.join(tempDir.path, 'auto_upload_$_dbFileName');
+      await dbFile.copy(tempUploadPath);
+
+      try {
+        if (Platform.isIOS || Platform.isMacOS) {
+          await _uploadToICloud(tempUploadPath);
+        } else if (Platform.isAndroid) {
+          await _uploadToGoogleDrive(tempUploadPath, silentOnly: true);
+        } else {
+          return;
+        }
+        await prefs.setInt(_lastBackupKey, nowMs);
+        debugPrint('✅ 自動靜默備份完成');
+      } finally {
+        final tempFile = File(tempUploadPath);
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      }
+    } catch (e) {
+      // 靜默失敗，只印 Log 唔彈 Error 阻礙用戶
+      debugPrint('⚠️ 自動靜默備份略過或失敗: $e');
+    } finally {
+      _isAutoBackingUp = false;
     }
   }
 
@@ -147,23 +225,36 @@ class BackupService {
   // Google Drive 實作 (Android appDataFolder)
   // ==========================================
 
-  static Future<drive.DriveApi> _getDriveApi() async {
+  static Future<drive.DriveApi> _getDriveApi({bool silentOnly = false}) async {
     final signIn = GoogleSignIn.instance;
     if (!_googleInitialized) {
       await signIn.initialize(
-        serverClientId: '810500447771-q75g2h5h0vjoc8lip2pdo8fob7iqk4oh.apps.googleusercontent.com',
+        serverClientId:
+            '810500447771-q75g2h5h0vjoc8lip2pdo8fob7iqk4oh.apps.googleusercontent.com',
       );
       _googleInitialized = true;
     }
 
-    // 嘗試靜默登入，失敗就彈出 Google 登入視窗
-    final account = await signIn.attemptLightweightAuthentication() ??
-        await signIn.authenticate();
+    // 嘗試靜默登入；若非靜默模式且失敗，才彈出 Google 登入視窗
+    final account = silentOnly
+        ? await signIn.attemptLightweightAuthentication()
+        : (await signIn.attemptLightweightAuthentication() ??
+            await signIn.authenticate());
+
+    if (account == null) {
+      throw Exception('Google Sign-In cancelled or silent auth unavailable');
+    }
 
     // 取得 Google Drive appDataFolder 授權
-    final auth =
-        await account.authorizationClient.authorizationForScopes(_driveScopes) ??
-            await account.authorizationClient.authorizeScopes(_driveScopes);
+    final auth = silentOnly
+        ? await account.authorizationClient.authorizationForScopes(_driveScopes)
+        : (await account.authorizationClient
+                .authorizationForScopes(_driveScopes) ??
+            await account.authorizationClient.authorizeScopes(_driveScopes));
+
+    if (auth == null) {
+      throw Exception('Google Drive scope authorization unavailable');
+    }
 
     final authClient = auth.authClient(scopes: _driveScopes);
     return drive.DriveApi(authClient);
@@ -180,8 +271,11 @@ class BackupService {
     return files.first.id;
   }
 
-  static Future<void> _uploadToGoogleDrive(String localFilePath) async {
-    final api = await _getDriveApi();
+  static Future<void> _uploadToGoogleDrive(
+    String localFilePath, {
+    bool silentOnly = false,
+  }) async {
+    final api = await _getDriveApi(silentOnly: silentOnly);
     final file = File(localFilePath);
     final media = drive.Media(file.openRead(), await file.length());
     final existingId = await _findGoogleDriveBackupId(api);
