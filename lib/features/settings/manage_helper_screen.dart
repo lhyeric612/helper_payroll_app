@@ -89,12 +89,9 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
 
     HelperProfile profile = ref.read(helperProfileProvider);
     final targetId = widget.helperId ?? profile.id;
-    Map<String, dynamic>? data;
-    if (targetId != null) {
-      data = await DbHelper.instance.getHelperById(targetId);
-      if (data != null) {
-        profile = HelperProfile.fromMap(data);
-      }
+    final data = await DbHelper.instance.getHelperById(targetId);
+    if (data != null) {
+      profile = HelperProfile.fromMap(data);
     }
 
     _editingHelperId = profile.id;

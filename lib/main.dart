@@ -84,45 +84,92 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       const SettingsScreen(),
     ];
 
-    return Scaffold(
-      body: Column(
-        children: [
-          Expanded(
-            child: IndexedStack(
-              index: _currentIndex,
-              children: pages,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 闊度 >= 500 時（例如 iPhone Duo 展開或橫向），將導航列放去右邊
+        final isWideScreen = constraints.maxWidth >= 500;
+
+        return Scaffold(
+          body: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: IndexedStack(
+                        index: _currentIndex,
+                        children: pages,
+                      ),
+                    ),
+                    const AdBannerWidget(),
+                  ],
+                ),
+              ),
+              if (isWideScreen) ...[
+                const VerticalDivider(thickness: 1, width: 1),
+                NavigationRail(
+                  selectedIndex: _currentIndex,
+                  labelType: NavigationRailLabelType.none,
+                  onDestinationSelected: (index) =>
+                      setState(() => _currentIndex = index),
+                  destinations: [
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.dashboard_outlined),
+                      selectedIcon: const Icon(Icons.dashboard),
+                      label: Text(strings.navDashboard),
+                    ),
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      selectedIcon: const Icon(Icons.calendar_month),
+                      label: Text(strings.navCalendar),
+                    ),
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      selectedIcon: const Icon(Icons.receipt_long),
+                      label: Text(strings.navPayroll),
+                    ),
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.settings_outlined),
+                      selectedIcon: const Icon(Icons.settings),
+                      label: Text(strings.navSettings),
+                    ),
+                  ],
+                ),
+              ],
+            ],
           ),
-          const AdBannerWidget(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-        onDestinationSelected: (index) => setState(() => _currentIndex = index),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.dashboard_outlined),
-            selectedIcon: const Icon(Icons.dashboard),
-            label: strings.navDashboard,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.calendar_month_outlined),
-            selectedIcon: const Icon(Icons.calendar_month),
-            label: strings.navCalendar,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.receipt_long_outlined),
-            selectedIcon: const Icon(Icons.receipt_long),
-            label: strings.navPayroll,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.settings_outlined),
-            selectedIcon: const Icon(Icons.settings),
-            label: strings.navSettings,
-          ),
-        ],
-      ),
+          bottomNavigationBar: isWideScreen
+              ? null
+              : NavigationBar(
+                  selectedIndex: _currentIndex,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                  onDestinationSelected: (index) =>
+                      setState(() => _currentIndex = index),
+                  destinations: [
+                    NavigationDestination(
+                      icon: const Icon(Icons.dashboard_outlined),
+                      selectedIcon: const Icon(Icons.dashboard),
+                      label: strings.navDashboard,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      selectedIcon: const Icon(Icons.calendar_month),
+                      label: strings.navCalendar,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      selectedIcon: const Icon(Icons.receipt_long),
+                      label: strings.navPayroll,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.settings_outlined),
+                      selectedIcon: const Icon(Icons.settings),
+                      label: strings.navSettings,
+                    ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }
