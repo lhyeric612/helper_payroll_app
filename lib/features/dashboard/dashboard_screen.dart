@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
+import '../../core/providers/settings_provider.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   final VoidCallback onGoToCalendar;
@@ -18,9 +19,8 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
-  final int _helperId = 1;
-
   List<Map<String, dynamic>> _pendingCompensations = [];
+  List<Map<String, dynamic>> _upcomingLeaves = [];
   int _usedAnnualLeaveDays = 0;
 
   @override
@@ -30,15 +30,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }
 
   Future<void> _loadDashboardData() async {
-    final pending = await DbHelper.instance.getPendingCompensations(_helperId);
+    final helperId = ref.read(helperProfileProvider).id;
+    final reminderDays = ref.read(settingsProvider).leaveReminderDays;
+
+    final pending = await DbHelper.instance.getPendingCompensations(helperId);
     final usedLeave = await DbHelper.instance.getUsedAnnualLeaveCount(
-      _helperId,
+      helperId,
       DateTime.now().year,
     );
+    final upcoming = await DbHelper.instance.getUpcomingLeaves(
+      helperId,
+      reminderDays,
+    );
+
     if (mounted) {
       setState(() {
         _pendingCompensations = List<Map<String, dynamic>>.from(pending);
         _usedAnnualLeaveDays = usedLeave;
+        _upcomingLeaves = upcoming;
       });
     }
   }
@@ -61,13 +70,26 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(helperProfileProvider);
+    final settings = ref.watch(settingsProvider);
+    final strings = AppStrings(settings.language);
+
+    ref.listen(settingsProvider.select((s) => s.leaveReminderDays), (_, __) {
+      _loadDashboardData();
+    });
+    ref.listen(helperProfileProvider.select((p) => p.id), (_, __) {
+      _loadDashboardData();
+    });
+    ref.listen(leaveDataVersionProvider, (_, __) {
+      _loadDashboardData();
+    });
+
     final annualLeaveDays = profile.annualLeaveDays;
     final remainingAnnualLeave = annualLeaveDays - _usedAnnualLeaveDays;
     final daysToPayday = _daysUntilNextPayday(profile.payDay);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('總覽 Dashboard'),
+        title: Text(strings.dashboardTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -83,7 +105,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             // 頂部狀態卡
             Card(
               elevation: 0,
-              color: Colors.teal.shade50,
+              color: settings.themeColor.withValues(alpha: 0.12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
               ),
@@ -93,7 +115,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '僱員：${profile.name}',
+                      strings.helperLabel(profile.name),
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -104,23 +126,26 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       children: [
                         Expanded(
                           child: _StatItem(
-                            label: '距離出糧日',
-                            value: '$daysToPayday 日',
+                            label: strings.daysToPayday,
+                            value: strings.daysUnit(daysToPayday),
                             icon: Icons.payments_outlined,
+                            color: settings.themeColor,
                           ),
                         ),
                         Expanded(
                           child: _StatItem(
-                            label: '本年度年假',
-                            value: '$annualLeaveDays 日',
+                            label: strings.annualLeaveTotal,
+                            value: strings.daysUnit(annualLeaveDays),
                             icon: Icons.beach_access_outlined,
+                            color: settings.themeColor,
                           ),
                         ),
                         Expanded(
                           child: _StatItem(
-                            label: '淨餘年假',
-                            value: '$remainingAnnualLeave 日',
+                            label: strings.annualLeaveRemaining,
+                            value: strings.daysUnit(remainingAnnualLeave),
                             icon: Icons.event_available_outlined,
+                            color: settings.themeColor,
                           ),
                         ),
                       ],
@@ -132,9 +157,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             const SizedBox(height: 20),
 
             // 快捷操作
-            const Text(
-              '快捷操作 Quick Actions',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            Text(
+              strings.quickActions,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 10),
             Row(
@@ -143,7 +168,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   child: FilledButton.icon(
                     onPressed: widget.onGoToPayroll,
                     icon: const Icon(Icons.receipt_long),
-                    label: const Text('立即計糧'),
+                    label: Text(strings.calcPayrollNow),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -151,34 +176,93 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   child: OutlinedButton.icon(
                     onPressed: widget.onGoToCalendar,
                     icon: const Icon(Icons.calendar_month),
-                    label: const Text('登記假期'),
+                    label: Text(strings.logLeave),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 24),
 
+            // 即將放假提醒
+            if (settings.leaveReminderDays > 0) ...[
+              Row(
+                children: [
+                  Text(
+                    strings.leaveRemindersTitle,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const Spacer(),
+                  Text(
+                    settings.leaveReminderDays == 1
+                        ? strings.tomorrowBadge
+                        : strings.reminderDays(settings.leaveReminderDays),
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_upcomingLeaves.isEmpty)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.event_note_outlined, color: Colors.grey),
+                    title: Text(strings.noUpcomingLeaves),
+                  ),
+                )
+              else
+                ..._upcomingLeaves.map((item) {
+                  final dateStr = item['date'] as String;
+                  final type = item['type'] as String;
+                  final note = (item['note'] as String?) ?? '';
+                  final leaveDate = DateTime.parse(dateStr);
+                  final now = DateTime.now();
+                  final today = DateTime(now.year, now.month, now.day);
+                  final daysLeft = leaveDate.difference(today).inDays;
+
+                  return Card(
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.beach_access,
+                        color: settings.themeColor,
+                      ),
+                      title: Text('$dateStr · ${strings.leaveTypeLabel(type)}'),
+                      subtitle: note.isNotEmpty ? Text(note) : null,
+                      trailing: Text(
+                        daysLeft == 1
+                            ? strings.tomorrowBadge
+                            : strings.daysLaterBadge(daysLeft),
+                        style: TextStyle(
+                          color: settings.themeColor,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onTap: widget.onGoToCalendar,
+                    ),
+                  );
+                }),
+              const SizedBox(height: 24),
+            ],
+
             // 緊急提醒區
             Row(
               children: [
-                const Text(
-                  '待處理提醒 Alerts',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                Text(
+                  strings.alertsTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
                 Text(
-                  '${_pendingCompensations.length} 項',
+                  strings.itemsCount(_pendingCompensations.length),
                   style: const TextStyle(color: Colors.grey),
                 ),
               ],
             ),
             const SizedBox(height: 10),
             if (_pendingCompensations.isEmpty)
-              const Card(
+              Card(
                 child: ListTile(
-                  leading: Icon(Icons.check_circle_outline, color: Colors.teal),
-                  title: Text('一切正常'),
-                  subtitle: Text('暫無未補放的勞工假或休息日'),
+                  leading: const Icon(Icons.check_circle_outline, color: Colors.teal),
+                  title: Text(strings.allGood),
+                  subtitle: Text(strings.noPendingCompensations),
                 ),
               )
             else
@@ -191,10 +275,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Icons.warning_amber_rounded,
                       color: daysLeft <= 7 ? Colors.red : Colors.orange,
                     ),
-                    title: Text('${item['date']} (${item['note'] ?? '待補假'})'),
-                    subtitle: Text('補假期限：${item['deadline_date']}'),
+                    title: Text('${item['date']} (${item['note'] ?? 'Pending'})'),
+                    subtitle: Text('Deadline: ${item['deadline_date']}'),
                     trailing: Text(
-                      daysLeft >= 0 ? '剩 $daysLeft 日' : '已逾期',
+                      daysLeft >= 0 ? '${daysLeft}d' : 'Overdue',
                       style: TextStyle(
                         color: daysLeft <= 7 ? Colors.red : Colors.teal,
                         fontWeight: FontWeight.bold,
@@ -215,18 +299,20 @@ class _StatItem extends StatelessWidget {
   final String label;
   final String value;
   final IconData icon;
+  final Color color;
 
   const _StatItem({
     required this.label,
     required this.value,
     required this.icon,
+    required this.color,
   });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, color: Colors.teal, size: 26),
+        Icon(icon, color: color, size: 26),
         const SizedBox(width: 8),
         Expanded(
           child: Column(

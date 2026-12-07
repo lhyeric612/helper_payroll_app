@@ -1,39 +1,81 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screenshot/screenshot.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../core/database/db_helper.dart';
+import '../../core/providers/settings_provider.dart';
+import '../../core/providers/subscription_provider.dart';
+import '../../core/widgets/pro_badge.dart';
+import '../subscription/paywall_sheet.dart';
 
-class PayslipPreviewScreen extends StatefulWidget {
+class PayslipPreviewScreen extends ConsumerStatefulWidget {
+  final int helperId;
   final String helperName;
   final String payMonth;
   final double baseSalary;
   final double foodAllowance;
   final double overtimePay;
+  final double unpaidLeaveDays;
   final double unpaidLeaveDeduction;
   final double bonus;
   final double deduction;
+  final bool isSavedRecord;
+  final String? signatureData;
+  final String? paymentMethod;
+  final VoidCallback? onSaved;
 
   const PayslipPreviewScreen({
     super.key,
+    this.helperId = 1,
     required this.helperName,
     required this.payMonth,
     required this.baseSalary,
     required this.foodAllowance,
     this.overtimePay = 0,
+    this.unpaidLeaveDays = 0,
     this.unpaidLeaveDeduction = 0,
     this.bonus = 0,
     this.deduction = 0,
+    this.isSavedRecord = false,
+    this.signatureData,
+    this.paymentMethod,
+    this.onSaved,
   });
 
   @override
-  State<PayslipPreviewScreen> createState() => _PayslipPreviewScreenState();
+  ConsumerState<PayslipPreviewScreen> createState() => _PayslipPreviewScreenState();
 }
 
-class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
+class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
   final ScreenshotController _screenshotController = ScreenshotController();
+  List<List<Offset>> _signatureStrokes = [];
+  late bool _isSaved;
+
+  @override
+  void initState() {
+    super.initState();
+    _isSaved = widget.isSavedRecord;
+
+    if (widget.signatureData != null && widget.signatureData!.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(widget.signatureData!) as List;
+        _signatureStrokes = decoded
+            .map((stroke) => (stroke as List)
+                .map((pt) => Offset(
+                      (pt['dx'] as num).toDouble(),
+                      (pt['dy'] as num).toDouble(),
+                    ))
+                .toList())
+            .toList();
+      } catch (_) {}
+    }
+  }
 
   double get netPay =>
       widget.baseSalary +
@@ -43,9 +85,89 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
       widget.unpaidLeaveDeduction -
       widget.deduction;
 
+  bool get _hasSigned => _signatureStrokes.isNotEmpty;
+
+  String _encodeSignature() {
+    final data = _signatureStrokes
+        .map((stroke) => stroke
+            .map((pt) => {'dx': pt.dx, 'dy': pt.dy})
+            .toList())
+        .toList();
+    return jsonEncode(data);
+  }
+
+  Future<void> _savePayrollRecord(AppStrings strings) async {
+    final row = {
+      'helper_id': widget.helperId,
+      'pay_month': widget.payMonth,
+      'base_salary': widget.baseSalary,
+      'food_allowance': widget.foodAllowance,
+      'overtime_pay': widget.overtimePay,
+      'unpaid_leave_days': widget.unpaidLeaveDays,
+      'unpaid_leave_deduction': widget.unpaidLeaveDeduction,
+      'bonus': widget.bonus,
+      'deduction': widget.deduction,
+      'net_pay': netPay,
+      'is_paid': 1,
+      'paid_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+      'signature_data': _encodeSignature(),
+      'payment_method': widget.paymentMethod ?? 'FPS',
+    };
+
+    final existing = await DbHelper.instance.getPayrollByMonth(widget.helperId, widget.payMonth);
+
+    if (existing != null) {
+      if (!mounted) return;
+      final isEn = strings.lang == AppLanguage.en;
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(isEn ? 'Record Already Exists' : '本月已有出糧紀錄'),
+          content: Text(
+            isEn
+                ? 'Payroll for ${widget.payMonth} already exists. Overwrite with HK\$ ${netPay.toStringAsFixed(1)}?'
+                : '${widget.payMonth} 已經有出糧紀錄，是否覆蓋更新為 HK\$ ${netPay.toStringAsFixed(1)}？',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.cancelBtn),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(isEn ? 'Overwrite' : '覆蓋更新'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirm != true) return;
+      await DbHelper.instance.updatePayroll(existing['id'] as int, row);
+    } else {
+      await DbHelper.instance.insertPayroll(row);
+    }
+
+    widget.onSaved?.call();
+
+    if (mounted) {
+      setState(() {
+        _isSaved = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.lang == AppLanguage.en
+                ? 'Saved ${widget.payMonth} payroll (HK\$ ${netPay.toStringAsFixed(1)})'
+                : '已儲存 ${widget.payMonth} 出糧紀錄 (HK\$ ${netPay.toStringAsFixed(1)})',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _sharePayslip() async {
     final Uint8List? imageBytes = await _screenshotController.capture(
-      pixelRatio: 3.0, // 高清輸出
+      pixelRatio: 3.0,
     );
     if (imageBytes == null) return;
 
@@ -79,15 +201,36 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
     );
   }
 
+  Future<void> _openSignaturePad(AppStrings strings) async {
+    if (_isSaved) return;
+    final result = await showDialog<List<List<Offset>>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _SignaturePadDialog(
+        initialStrokes: _signatureStrokes,
+        strings: strings,
+      ),
+    );
+
+    if (result != null) {
+      setState(() {
+        _signatureStrokes = result;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+    final strings = AppStrings(settings.language);
+    final isPro = ref.watch(subscriptionProvider);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('糧單預覽 Payslip Preview')),
+      appBar: AppBar(title: Text(strings.payslipPreviewTitle)),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
-            // 被截圖嘅糧單區域
             Screenshot(
               controller: _screenshotController,
               child: Container(
@@ -100,33 +243,44 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Center(
+                    Center(
                       child: Text(
-                        '電子糧單 OFFICIAL PAYSLIP',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        strings.officialPayslip,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
                       ),
                     ),
                     const Divider(height: 24),
-                    _buildInfoRow('僱員姓名 Employee', widget.helperName),
-                    _buildInfoRow('支薪月份 Month', widget.payMonth),
+                    _buildInfoRow(strings.employeeNameLabel, widget.helperName),
+                    _buildInfoRow(strings.payMonthLabel, widget.payMonth),
+                    if (widget.paymentMethod != null && widget.paymentMethod!.isNotEmpty)
+                      _buildInfoRow(strings.paymentMethodLabel, widget.paymentMethod!),
                     const Divider(height: 24),
-                    _buildAmountRow('基本月薪 Basic Salary', widget.baseSalary),
-                    _buildAmountRow('膳食津貼 Food Allowance', widget.foodAllowance),
+                    _buildAmountRow(strings.basicSalary, widget.baseSalary),
+                    if (widget.foodAllowance > 0)
+                      _buildAmountRow(strings.foodAllowance, widget.foodAllowance),
                     if (widget.overtimePay > 0)
-                      _buildAmountRow('加班費 Overtime Pay', widget.overtimePay),
+                      _buildAmountRow(strings.overtimePayLabel, widget.overtimePay),
                     if (widget.bonus > 0)
-                      _buildAmountRow('額外津貼/補水 Bonus', widget.bonus),
+                      _buildAmountRow(strings.bonusItemLabel, widget.bonus),
                     if (widget.unpaidLeaveDeduction > 0)
-                      _buildAmountRow('無薪假扣款 Unpaid Leave', -widget.unpaidLeaveDeduction),
+                      _buildAmountRow(strings.unpaidLeaveItemLabel, -widget.unpaidLeaveDeduction),
                     if (widget.deduction > 0)
-                      _buildAmountRow('扣減項目 Deduction', -widget.deduction),
+                      _buildAmountRow(strings.deductionItemLabel, -widget.deduction),
                     const Divider(height: 24),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          '實發金額 Net Pay',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        Text(
+                          strings.netPayLabel,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87,
+                          ),
                         ),
                         Text(
                           'HK\$ ${netPay.toStringAsFixed(1)}',
@@ -139,24 +293,121 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    const Text(
-                      '僱員確認簽署 Employee Signature: ___________________',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    InkWell(
+                      onTap: _isSaved
+                          ? null
+                          : () {
+                              if (!isPro) {
+                                showPaywallSheet(context);
+                                return;
+                              }
+                              _openSignaturePad(strings);
+                            },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            strings.employeeSignatureLabel,
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          Expanded(
+                            child: Container(
+                              height: 44,
+                              decoration: const BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(color: Colors.grey, width: 1),
+                                ),
+                              ),
+                              child: _signatureStrokes.isEmpty
+                                  ? Align(
+                                      alignment: Alignment.bottomCenter,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(bottom: 4),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              _isSaved ? strings.notSigned : strings.tapToSign,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.black26,
+                                              ),
+                                            ),
+                                            if (!_isSaved && !isPro) ...[
+                                              const SizedBox(width: 6),
+                                              const ProBadge(fontSize: 9),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : FittedBox(
+                                      fit: BoxFit.contain,
+                                      child: SizedBox(
+                                        width: 300,
+                                        height: 150,
+                                        child: CustomPaint(
+                                          painter: _SignaturePainter(
+                                            strokes: _signatureStrokes,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
             const Spacer(),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: FilledButton.icon(
-                onPressed: _sharePayslip,
-                icon: const Icon(Icons.share),
-                label: const Text('WhatsApp / 分享糧單圖片'),
+            if (!_isSaved) ...[
+              if (!_hasSigned)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    strings.signRequiredHint,
+                    style: const TextStyle(fontSize: 12, color: Colors.orange),
+                  ),
+                ),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton.icon(
+                  onPressed: _hasSigned ? () => _savePayrollRecord(strings) : null,
+                  icon: const Icon(Icons.save_alt),
+                  label: Text(strings.savePayrollBtn),
+                ),
               ),
-            ),
+            ] else ...[
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton.icon(
+                  onPressed: () {
+                    if (!isPro) {
+                      showPaywallSheet(context);
+                      return;
+                    }
+                    _sharePayslip();
+                  },
+                  icon: const Icon(Icons.share),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(strings.sharePayslipBtn),
+                      if (!isPro) ...[
+                        const SizedBox(width: 8),
+                        const ProBadge(),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -170,7 +421,14 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: Colors.black54)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.black87),
+            ),
+          ),
         ],
       ),
     );
@@ -182,10 +440,132 @@ class _PayslipPreviewScreenState extends State<PayslipPreviewScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label),
-          Text('HK\$ ${amount.toStringAsFixed(1)}'),
+          Text(label, style: const TextStyle(color: Colors.black87)),
+          Text(
+            'HK\$ ${amount.toStringAsFixed(1)}',
+            style: const TextStyle(color: Colors.black87),
+          ),
         ],
       ),
     );
   }
+}
+
+class _SignaturePadDialog extends StatefulWidget {
+  final List<List<Offset>> initialStrokes;
+  final AppStrings strings;
+
+  const _SignaturePadDialog({
+    required this.initialStrokes,
+    required this.strings,
+  });
+
+  @override
+  State<_SignaturePadDialog> createState() => _SignaturePadDialogState();
+}
+
+class _SignaturePadDialogState extends State<_SignaturePadDialog> {
+  late List<List<Offset>> _strokes;
+
+  @override
+  void initState() {
+    super.initState();
+    _strokes = widget.initialStrokes.map((s) => List<Offset>.from(s)).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.strings.eSignTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            widget.strings.eSignHint,
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: 300,
+            height: 150,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: Colors.grey.shade400),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: GestureDetector(
+                onPanStart: (details) {
+                  setState(() {
+                    _strokes.add([details.localPosition]);
+                  });
+                },
+                onPanUpdate: (details) {
+                  setState(() {
+                    if (_strokes.isNotEmpty) {
+                      _strokes.last.add(details.localPosition);
+                    }
+                  });
+                },
+                child: CustomPaint(
+                  size: const Size(300, 150),
+                  painter: _SignaturePainter(strokes: _strokes),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            setState(() {
+              _strokes.clear();
+            });
+          },
+          child: Text(widget.strings.clearBtn),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.strings.cancelBtn),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _strokes),
+          child: Text(widget.strings.confirmBtn),
+        ),
+      ],
+    );
+  }
+}
+
+class _SignaturePainter extends CustomPainter {
+  final List<List<Offset>> strokes;
+
+  _SignaturePainter({required this.strokes});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.black87
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.0
+      ..style = PaintingStyle.stroke;
+
+    for (final stroke in strokes) {
+      if (stroke.isEmpty) continue;
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, 1.5, paint);
+      } else {
+        final path = Path()..moveTo(stroke.first.dx, stroke.first.dy);
+        for (int i = 1; i < stroke.length; i++) {
+          path.lineTo(stroke[i].dx, stroke[i].dy);
+        }
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SignaturePainter oldDelegate) => true;
 }

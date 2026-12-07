@@ -21,7 +21,7 @@ class DbHelper {
 
     return await openDatabase(
       path,
-      version: 7,
+      version: 9,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -72,7 +72,9 @@ class DbHelper {
         deduction REAL DEFAULT 0,
         net_pay REAL NOT NULL,
         is_paid INTEGER DEFAULT 0,
-        paid_date TEXT
+        paid_date TEXT,
+        signature_data TEXT,
+        payment_method TEXT DEFAULT 'FPS'
       )
     ''');
   }
@@ -99,6 +101,12 @@ class DbHelper {
     if (oldVersion < 7) {
       await db.execute("ALTER TABLE helpers ADD COLUMN pay_day INTEGER DEFAULT 28");
     }
+    if (oldVersion < 8) {
+      await db.execute("ALTER TABLE payroll_records ADD COLUMN signature_data TEXT");
+    }
+    if (oldVersion < 9) {
+      await db.execute("ALTER TABLE payroll_records ADD COLUMN payment_method TEXT DEFAULT 'FPS'");
+    }
   }
 
   Future<int> insertHelper(Map<String, dynamic> row) async {
@@ -108,7 +116,24 @@ class DbHelper {
 
   Future<List<Map<String, dynamic>>> getHelpers() async {
     final db = await instance.database;
-    return await db.query('helpers');
+    return await db.query('helpers', orderBy: 'id ASC');
+  }
+
+  Future<Map<String, dynamic>?> getHelperById(int id) async {
+    final db = await instance.database;
+    final res = await db.query('helpers', where: 'id = ?', whereArgs: [id], limit: 1);
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
+  Future<int> updateHelper(int id, Map<String, dynamic> row) async {
+    final db = await instance.database;
+    return await db.update('helpers', row, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> deleteHelper(int id) async {
+    final db = await instance.database;
+    return await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<int> insertLeaveRecord(Map<String, dynamic> row) async {
@@ -150,6 +175,42 @@ class DbHelper {
       whereArgs: [helperId],
       orderBy: 'date DESC, id DESC',
     );
+  }
+
+  /// 查詢未來 N 天內將會放假的紀錄 (排除 OT 與 WORK_ON_HOLIDAY)
+  Future<List<Map<String, dynamic>>> getUpcomingLeaves(int helperId, int daysAhead) async {
+    if (daysAhead <= 0) return [];
+    final db = await instance.database;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrowStr = today.add(const Duration(days: 1)).toIso8601String().split('T').first;
+    final endStr = today.add(Duration(days: daysAhead)).toIso8601String().split('T').first;
+
+    final res = await db.query(
+      'leave_records',
+      where: 'helper_id = ? AND date >= ? AND date <= ? AND type NOT IN (?, ?)',
+      whereArgs: [helperId, tomorrowStr, endStr, 'OT', 'WORK_ON_HOLIDAY'],
+      orderBy: 'date ASC',
+    );
+
+    final compRes = await db.query(
+      'leave_records',
+      where: 'helper_id = ? AND type = ? AND is_compensated = 1 AND compensated_date >= ? AND compensated_date <= ?',
+      whereArgs: [helperId, 'WORK_ON_HOLIDAY', tomorrowStr, endStr],
+      orderBy: 'compensated_date ASC',
+    );
+
+    final List<Map<String, dynamic>> combined = List<Map<String, dynamic>>.from(res);
+    for (final item in compRes) {
+      combined.add({
+        'id': item['id'],
+        'date': item['compensated_date'],
+        'type': 'COMPENSATED',
+        'note': '補回 ${item['date']} 假期',
+      });
+    }
+    combined.sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+    return combined;
   }
 
   /// 刪除指定假期紀錄
@@ -284,5 +345,13 @@ class DbHelper {
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  Future<void> closeDatabase() async {
+    final db = _database;
+    if (db != null) {
+      await db.close();
+      _database = null;
+    }
   }
 }

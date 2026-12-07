@@ -1,24 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../../core/database/db_helper.dart';
-import '../../core/services/notification_service.dart';
+import '../../core/providers/helper_provider.dart';
+import '../../core/providers/settings_provider.dart';
 
-class CalendarScreen extends StatefulWidget {
+class CalendarScreen extends ConsumerStatefulWidget {
   const CalendarScreen({super.key});
 
   @override
-  State<CalendarScreen> createState() => _CalendarScreenState();
+  ConsumerState<CalendarScreen> createState() => _CalendarScreenState();
 }
 
-class _CalendarScreenState extends State<CalendarScreen> {
-  final int _helperId = 1;
+class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
-  CalendarFormat _calendarFormat = CalendarFormat.month;
-
-  Map<String, List<Map<String, dynamic>>> _eventsByDate = {};
-  List<Map<String, dynamic>> _pendingCompensations = [];
+  List<Map<String, dynamic>> _allRecords = [];
 
   @override
   void initState() {
@@ -27,86 +25,52 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _initAndLoad() async {
-    await DbHelper.instance.importStatutoryHolidays(_helperId);
-    await _loadCalendarData();
+    final helperId = ref.read(helperProfileProvider).id;
+    await DbHelper.instance.importStatutoryHolidays(helperId);
+    await _loadRecords();
   }
 
-  Future<void> _loadCalendarData() async {
-    final allLeaves = await DbHelper.instance.getAllLeaveRecords(_helperId);
-    final pending = await DbHelper.instance.getPendingCompensations(_helperId);
-
-    final Map<String, List<Map<String, dynamic>>> grouped = {};
-    for (final item in allLeaves) {
-      final dateKey = item['date'] as String;
-      grouped.putIfAbsent(dateKey, () => []).add(item);
-
-      if (item['type'] == 'WORK_ON_HOLIDAY' &&
-          item['is_compensated'] == 1 &&
-          item['compensated_date'] != null &&
-          (item['compensated_date'] as String).isNotEmpty) {
-        final compDate = item['compensated_date'] as String;
-        grouped.putIfAbsent(compDate, () => []).add({
-          'id': item['id'],
-          'date': compDate,
-          'type': 'COMPENSATED',
-          'note': '補回 ${item['date']} 假期',
-          'is_virtual_comp': true,
-        });
-      }
-    }
-
+  Future<void> _loadRecords() async {
+    final helperId = ref.read(helperProfileProvider).id;
+    final data = await DbHelper.instance.getAllLeaveRecords(helperId);
     if (mounted) {
-      setState(() {
-        _eventsByDate = grouped;
-        _pendingCompensations = List<Map<String, dynamic>>.from(pending);
-      });
+      setState(() => _allRecords = data);
     }
   }
 
   List<Map<String, dynamic>> _getEventsForDay(DateTime day) {
-    final key = DateFormat('yyyy-MM-dd').format(day);
-    return _eventsByDate[key] ?? [];
-  }
+    final dateStr = DateFormat('yyyy-MM-dd').format(day);
+    final list = _allRecords.where((r) => r['date'] == dateStr).toList();
 
-  String _leaveTypeLabel(String type) {
-    switch (type) {
-      case 'ANNUAL':
-        return '有薪年假';
-      case 'SICK':
-        return '病假';
-      case 'UNPAID':
-        return '無薪假';
-      case 'OT':
-        return '加班 OT';
-      case 'COMPENSATED':
-        return '補假日';
-      case 'STATUTORY':
-        return '勞工假';
-      case 'REST_DAY':
-        return '休息日';
-      case 'WORK_ON_HOLIDAY':
-        return '假日照常工作 (待補假)';
-      default:
-        return type;
+    // 將已補假的紀錄，同時顯示在補假當日 (compensated_date)
+    for (final r in _allRecords) {
+      if (r['type'] == 'WORK_ON_HOLIDAY' &&
+          r['is_compensated'] == 1 &&
+          r['compensated_date'] == dateStr) {
+        list.add({
+          ...r,
+          'type': 'COMPENSATED',
+          'note': '補回 ${r['date']} 假期',
+        });
+      }
     }
+    return list;
   }
 
-  Color _leaveTypeColor(String type) {
+  Color _colorForType(String type) {
     switch (type) {
       case 'ANNUAL':
         return Colors.teal;
       case 'SICK':
         return Colors.blue;
       case 'UNPAID':
-        return Colors.grey.shade700;
+        return Colors.grey.shade600;
       case 'OT':
         return Colors.redAccent;
       case 'COMPENSATED':
         return Colors.indigo;
       case 'STATUTORY':
         return Colors.purple;
-      case 'REST_DAY':
-        return Colors.green;
       case 'WORK_ON_HOLIDAY':
         return Colors.orange;
       default:
@@ -114,329 +78,447 @@ class _CalendarScreenState extends State<CalendarScreen> {
     }
   }
 
-  Future<void> _showAddLeaveDialog() async {
-    final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
+  String _shortTagForEvent(Map<String, dynamic> event, AppStrings strings) {
+    final type = event['type'] as String;
+    final note = (event['note'] as String?)?.trim() ?? '';
+    if (type == 'STATUTORY' && note.isNotEmpty) {
+      return note;
+    }
+    switch (type) {
+      case 'ANNUAL':
+        return strings.tagAnnual;
+      case 'SICK':
+        return strings.tagSick;
+      case 'UNPAID':
+        return strings.tagUnpaid;
+      case 'OT':
+        return strings.tagOt;
+      case 'COMPENSATED':
+        return strings.tagCompensated;
+      case 'STATUTORY':
+        return strings.tagStatutory;
+      case 'WORK_ON_HOLIDAY':
+        return strings.tagPendingComp;
+      default:
+        return type;
+    }
+  }
+
+  Future<void> _showAddRecordDialog(AppStrings strings) async {
     String selectedType = 'ANNUAL';
     final noteController = TextEditingController();
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: Text('登記假期 / 加班 ($dateStr)'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: selectedType,
-                    decoration: const InputDecoration(
-                      labelText: '類型',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ANNUAL', child: Text('有薪年假 Annual Leave')),
-                      DropdownMenuItem(value: 'SICK', child: Text('病假 Sick Leave')),
-                      DropdownMenuItem(value: 'UNPAID', child: Text('無薪假 Unpaid Leave')),
-                      DropdownMenuItem(value: 'OT', child: Text('加班 OT Day')),
-                      DropdownMenuItem(value: 'COMPENSATED', child: Text('補假日 Compensated Leave')),
-                      DropdownMenuItem(value: 'STATUTORY', child: Text('勞工假 Statutory Holiday')),
-                      DropdownMenuItem(value: 'REST_DAY', child: Text('休息日 Rest Day')),
-                      DropdownMenuItem(
-                        value: 'WORK_ON_HOLIDAY',
-                        child: Text('假日照常工作 (需補假)'),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) {
-                        setDialogState(() => selectedType = val);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteController,
-                    decoration: const InputDecoration(
-                      labelText: '備註 Note (選填)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(strings.selectRecordType),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: selectedType,
+                decoration: const InputDecoration(border: OutlineInputBorder()),
+                items: [
+                  DropdownMenuItem(value: 'ANNUAL', child: Text(strings.leaveTypeLabel('ANNUAL'))),
+                  DropdownMenuItem(value: 'SICK', child: Text(strings.leaveTypeLabel('SICK'))),
+                  DropdownMenuItem(value: 'UNPAID', child: Text(strings.leaveTypeLabel('UNPAID'))),
+                  DropdownMenuItem(value: 'OT', child: Text(strings.leaveTypeLabel('OT'))),
+                  DropdownMenuItem(value: 'WORK_ON_HOLIDAY', child: Text(strings.leaveTypeLabel('WORK_ON_HOLIDAY'))),
                 ],
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedType = val);
+                },
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteController,
+                decoration: InputDecoration(
+                  labelText: strings.noteOptional,
+                  border: const OutlineInputBorder(),
                 ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('儲存'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.cancelBtn),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(strings.confirmBtn),
+            ),
+          ],
+        ),
+      ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed == true) {
+      final helperId = ref.read(helperProfileProvider).id;
+      final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
+      final deadlineStr = selectedType == 'WORK_ON_HOLIDAY'
+          ? DateFormat('yyyy-MM-dd').format(_selectedDay.add(const Duration(days: 60)))
+          : null;
 
-    String? deadlineStr;
-    if (selectedType == 'WORK_ON_HOLIDAY') {
-      final deadline = _selectedDay.add(const Duration(days: 60));
-      deadlineStr = DateFormat('yyyy-MM-dd').format(deadline);
-
-      await NotificationService.instance.scheduleReminder(
-        id: deadline.millisecondsSinceEpoch ~/ 100000,
-        title: '補假期限提醒',
-        body: '$dateStr 的待補假將於 7 日後（$deadlineStr）到期',
-        scheduledDate: deadline.subtract(const Duration(days: 7)),
-      );
+      await DbHelper.instance.insertLeaveRecord({
+        'helper_id': helperId,
+        'date': dateStr,
+        'type': selectedType,
+        'is_compensated': selectedType == 'WORK_ON_HOLIDAY' ? 0 : 1,
+        'deadline_date': deadlineStr,
+        'note': noteController.text.trim(),
+      });
+      ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+      await _loadRecords();
     }
-
-    await DbHelper.instance.insertLeaveRecord({
-      'helper_id': _helperId,
-      'date': dateStr,
-      'type': selectedType,
-      'is_compensated': selectedType == 'WORK_ON_HOLIDAY' ? 0 : 1,
-      'deadline_date': deadlineStr,
-      'note': noteController.text.trim(),
-    });
-
-    await _loadCalendarData();
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已登記 $dateStr ${_leaveTypeLabel(selectedType)}')),
-    );
+    noteController.dispose();
   }
 
-  Future<void> _deleteLeave(int id) async {
+  Future<void> _deleteRecord(int id) async {
     await DbHelper.instance.deleteLeaveRecord(id);
-    await _loadCalendarData();
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已刪除紀錄')),
-    );
+    ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+    await _loadRecords();
   }
 
-  Future<void> _markAsCompensated(int recordId) async {
-    final pickedDate = await showDatePicker(
+  Future<void> _compensateLeave(int id, AppStrings strings) async {
+    final picked = await showDatePicker(
       context: context,
       initialDate: DateTime.now(),
-      firstDate: DateTime(2025),
-      lastDate: DateTime(2028),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
     );
-    if (pickedDate == null) return;
+    if (picked == null) return;
 
-    final dateStr = DateFormat('yyyy-MM-dd').format(pickedDate);
-    await DbHelper.instance.markLeaveCompensated(recordId, dateStr);
-    await _loadCalendarData();
+    final compDateStr = DateFormat('yyyy-MM-dd').format(picked);
+    await DbHelper.instance.markLeaveCompensated(id, compDateStr);
+    ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+    await _loadRecords();
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已標記於 $dateStr 補假')),
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.lang == AppLanguage.en
+                ? 'Compensated on $compDateStr'
+                : '已安排於 $compDateStr 補假',
+          ),
+        ),
+      );
+    }
+  }
+
+  void _changeMonth(int offset) {
+    setState(() {
+      _focusedDay = DateTime(_focusedDay.year, _focusedDay.month + offset, 1);
+    });
+  }
+
+  Widget _buildAppleDayCell(
+    BuildContext context,
+    DateTime day,
+    AppStrings strings, {
+    bool isToday = false,
+    bool isSelected = false,
+    bool isOutside = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final events = _getEventsForDay(day);
+    final dividerColor = isDark ? Colors.white12 : Colors.grey.shade200;
+
+    Color dayTextColor;
+    if (isToday) {
+      dayTextColor = Colors.white;
+    } else if (isOutside) {
+      dayTextColor = isDark ? Colors.white24 : Colors.grey.shade400;
+    } else if (day.weekday == DateTime.sunday || day.weekday == DateTime.saturday) {
+      dayTextColor = isDark ? Colors.white54 : Colors.grey.shade600;
+    } else {
+      dayTextColor = isDark ? Colors.white : Colors.black87;
+    }
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: dividerColor, width: 0.6),
+        ),
+        color: isSelected && !isToday
+            ? (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.grey.shade100)
+            : Colors.transparent,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: isToday ? Colors.redAccent : Colors.transparent,
+              shape: BoxShape.circle,
+              border: isSelected && !isToday
+                  ? Border.all(color: Theme.of(context).colorScheme.primary, width: 1.2)
+                  : null,
+            ),
+            child: Text(
+              '${day.day}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isToday || isSelected ? FontWeight.bold : FontWeight.w500,
+                color: dayTextColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          ...events.take(2).map((e) {
+            final type = e['type'] as String;
+            final color = _colorForType(type);
+            final label = _shortTagForEvent(e, strings);
+            return Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: isDark ? 0.35 : 0.18),
+                borderRadius: BorderRadius.circular(3),
+                border: Border(
+                  left: BorderSide(color: color, width: 2.5),
+                ),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  height: 1.15,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white : color.withValues(alpha: 0.95),
+                ),
+              ),
+            );
+          }),
+          if (events.length > 2)
+            Text(
+              '+${events.length - 2}',
+              style: TextStyle(
+                fontSize: 8.5,
+                color: isDark ? Colors.white54 : Colors.grey.shade600,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final selectedEvents = _getEventsForDay(_selectedDay);
+    final settings = ref.watch(settingsProvider);
+    final strings = AppStrings(settings.language);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    ref.listen(helperProfileProvider.select((p) => p.id), (_, __) {
+      _initAndLoad();
+    });
+
     final selectedDateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
+    final dayRecords = _getEventsForDay(_selectedDay);
+
+    final yearText = '${_focusedDay.year}';
+    final monthText = strings.lang == AppLanguage.en
+        ? DateFormat('MMMM').format(_focusedDay)
+        : '${_focusedDay.month}月';
+
+    final weekdays = strings.lang == AppLanguage.en
+        ? const ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+        : const ['日', '一', '二', '三', '四', '五', '六'];
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('月曆 Calendar'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadCalendarData,
-          ),
-        ],
-      ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showAddLeaveDialog,
+        onPressed: () => _showAddRecordDialog(strings),
         icon: const Icon(Icons.add),
-        label: const Text('登記假期 / OT'),
+        label: Text(strings.addLeaveOrOtBtn),
       ),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 80),
-        children: [
-          TableCalendar<Map<String, dynamic>>(
-            firstDay: DateTime(2020),
-            lastDay: DateTime(2035),
-            focusedDay: _focusedDay,
-            calendarFormat: _calendarFormat,
-            onFormatChanged: (format) {
-              setState(() {
-                _calendarFormat = format;
-              });
-            },
-            selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-            eventLoader: _getEventsForDay,
-            onDaySelected: (selectedDay, focusedDay) {
-              setState(() {
-                _selectedDay = selectedDay;
-                _focusedDay = focusedDay;
-              });
-            },
-            calendarStyle: const CalendarStyle(
-              todayDecoration: BoxDecoration(
-                color: Colors.tealAccent,
-                shape: BoxShape.circle,
-              ),
-              selectedDecoration: BoxDecoration(
-                color: Colors.teal,
-                shape: BoxShape.circle,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Apple 原生風格大標題列
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+              child: Row(
+                children: [
+                  Text(
+                    strings.lang == AppLanguage.en ? '$monthText ' : '$yearText年 ',
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: strings.lang == AppLanguage.en
+                          ? (isDark ? Colors.white : Colors.black87)
+                          : (isDark ? Colors.white38 : Colors.grey.shade500),
+                    ),
+                  ),
+                  Text(
+                    strings.lang == AppLanguage.en ? yearText : monthText,
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: strings.lang == AppLanguage.en
+                          ? (isDark ? Colors.white38 : Colors.grey.shade500)
+                          : (isDark ? Colors.white : Colors.black87),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_left),
+                    onPressed: () => _changeMonth(-1),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.today, size: 20),
+                    onPressed: () {
+                      setState(() {
+                        _focusedDay = DateTime.now();
+                        _selectedDay = DateTime.now();
+                      });
+                    },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: () => _changeMonth(1),
+                  ),
+                ],
               ),
             ),
-            calendarBuilders: CalendarBuilders(
-              markerBuilder: (context, day, events) {
-                if (events.isEmpty) return null;
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: events.take(3).map((e) {
-                    final color = _leaveTypeColor(e['type'] as String);
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
+
+            // 星期列
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: weekdays
+                    .map(
+                      (w) => Expanded(
+                        child: Center(
+                          child: Text(
+                            w,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? Colors.white54 : Colors.grey.shade600,
+                            ),
+                          ),
+                        ),
                       ),
-                    );
-                  }).toList(),
-                );
+                    )
+                    .toList(),
+              ),
+            ),
+
+            // Apple 風格月曆網格
+            TableCalendar(
+              firstDay: DateTime(2020, 1, 1),
+              lastDay: DateTime(2035, 12, 31),
+              focusedDay: _focusedDay,
+              headerVisible: false,
+              daysOfWeekVisible: false,
+              rowHeight: 74,
+              selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+              eventLoader: _getEventsForDay,
+              onDaySelected: (selectedDay, focusedDay) {
+                setState(() {
+                  _selectedDay = selectedDay;
+                  _focusedDay = focusedDay;
+                });
               },
-            ),
-          ),
-
-          // 圖例 Legend
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                _legendItem('年假', Colors.teal),
-                _legendItem('病假', Colors.blue),
-                _legendItem('無薪假', Colors.grey.shade700),
-                _legendItem('OT日', Colors.redAccent),
-                _legendItem('補假日', Colors.indigo),
-                _legendItem('勞工假', Colors.purple),
-                _legendItem('待補假', Colors.orange),
-              ],
-            ),
-          ),
-          const Divider(),
-
-          // 當日假期紀錄
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Text(
-              '$selectedDateStr 紀錄',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-          ),
-          if (selectedEvents.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Card(
-                child: ListTile(
-                  title: Text('當日無紀錄'),
-                  subtitle: Text('點擊右下角「登記假期 / OT」新增'),
-                ),
-              ),
-            )
-          else
-            ...selectedEvents.map((item) {
-              final type = item['type'] as String;
-              final note = (item['note'] as String?) ?? '';
-              final color = _leaveTypeColor(type);
-              final isVirtual = item['is_virtual_comp'] == true;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                child: Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: color.withValues(alpha: 0.15),
-                      child: Icon(Icons.event_note, color: color),
+              onPageChanged: (focusedDay) {
+                setState(() => _focusedDay = focusedDay);
+              },
+              calendarBuilders: CalendarBuilders(
+                defaultBuilder: (context, day, focusedDay) =>
+                    _buildAppleDayCell(context, day, strings),
+                outsideBuilder: (context, day, focusedDay) =>
+                    _buildAppleDayCell(context, day, strings, isOutside: true),
+                todayBuilder: (context, day, focusedDay) =>
+                    _buildAppleDayCell(
+                      context,
+                      day,
+                      strings,
+                      isToday: true,
+                      isSelected: isSameDay(_selectedDay, day),
                     ),
-                    title: Text(_leaveTypeLabel(type)),
-                    subtitle: note.isNotEmpty ? Text(note) : null,
-                    trailing: isVirtual
-                        ? null
-                        : IconButton(
-                            icon: const Icon(Icons.delete_outline, color: Colors.red),
-                            onPressed: () => _deleteLeave(item['id'] as int),
-                          ),
-                  ),
-                ),
-              );
-            }),
-
-          // 待補假清單
-          if (_pendingCompensations.isNotEmpty) ...[
-            const Divider(height: 28),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Text(
-                '待補假清單 Pending Compensations',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                selectedBuilder: (context, day, focusedDay) =>
+                    _buildAppleDayCell(
+                      context,
+                      day,
+                      strings,
+                      isToday: isSameDay(DateTime.now(), day),
+                      isSelected: true,
+                    ),
+                markerBuilder: (context, date, events) => const SizedBox.shrink(),
               ),
             ),
-            ..._pendingCompensations.map((item) {
-              final deadline = DateTime.parse(item['deadline_date'] as String);
-              final daysLeft = deadline.difference(DateTime.now()).inDays;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                child: Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
-                    title: Text('${item['date']} (${item['note'] ?? ''})'),
-                    subtitle: Text('補假期限：${item['deadline_date']}'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          daysLeft >= 0 ? '剩 $daysLeft 日' : '已逾期',
-                          style: TextStyle(
-                            color: daysLeft <= 7 ? Colors.red : Colors.teal,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: () => _markAsCompensated(item['id'] as int),
-                          child: const Text('已補假'),
-                        ),
-                      ],
-                    ),
-                  ),
+
+            const Divider(height: 1),
+
+            // 選中日期的詳細紀錄
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  strings.dateRecordsTitle(selectedDateStr),
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
-              );
-            }),
+              ),
+            ),
+            Expanded(
+              child: dayRecords.isEmpty
+                  ? Center(
+                      child: Text(
+                        strings.noRecordsForDate,
+                        style: const TextStyle(color: Colors.grey),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
+                      itemCount: dayRecords.length,
+                      itemBuilder: (context, index) {
+                        final item = dayRecords[index];
+                        final type = item['type'] as String;
+                        final note = (item['note'] as String?) ?? '';
+                        final color = _colorForType(type);
+                        return Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: color.withValues(alpha: 0.15),
+                              child: Icon(Icons.event, color: color),
+                            ),
+                            title: Text(strings.leaveTypeLabel(type)),
+                            subtitle: note.isNotEmpty ? Text(note) : null,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (type == 'WORK_ON_HOLIDAY' && item['is_compensated'] == 0)
+                                  TextButton(
+                                    onPressed: () => _compensateLeave(item['id'] as int, strings),
+                                    child: Text(
+                                      strings.lang == AppLanguage.en ? 'Compensate' : '補假',
+                                    ),
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                  onPressed: () => _deleteRecord(item['id'] as int),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _legendItem(String label, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const SizedBox(width: 4),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.black87)),
-      ],
+      ),
     );
   }
 }
