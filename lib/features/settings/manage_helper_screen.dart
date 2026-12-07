@@ -11,6 +11,8 @@ import '../../core/utils/payroll_calculator.dart';
 import '../../core/widgets/pro_badge.dart';
 import '../subscription/paywall_sheet.dart';
 
+enum SalaryType { monthly, hourly }
+
 class ManageHelperScreen extends ConsumerStatefulWidget {
   final int? helperId;
   final bool isCreatingNew;
@@ -28,11 +30,13 @@ class ManageHelperScreen extends ConsumerStatefulWidget {
 class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   int? _editingHelperId;
   bool _isLoading = true;
+  SalaryType _salaryType = SalaryType.monthly;
 
   late final TextEditingController _fullNameController;
   late final TextEditingController _nameController;
   late final TextEditingController _salaryController;
   late final TextEditingController _dailyRateController;
+  late final TextEditingController _hourlyRateController;
   late final TextEditingController _foodController;
   late final TextEditingController _annualLeaveController;
   late DateTime _contractDate;
@@ -56,6 +60,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     _nameController = TextEditingController();
     _salaryController = TextEditingController();
     _dailyRateController = TextEditingController();
+    _hourlyRateController = TextEditingController();
     _foodController = TextEditingController();
     _annualLeaveController = TextEditingController();
     _initData();
@@ -67,8 +72,10 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
       final twoYearsLater = DateTime(now.year + 2, now.month, now.day);
       _fullNameController.text = '';
       _nameController.text = 'New Helper';
+      _salaryType = SalaryType.monthly;
       _salaryController.text = '4990';
       _dailyRateController.text = (4990 / 30).toStringAsFixed(1);
+      _hourlyRateController.text = '60';
       _foodController.text = '1236';
       _contractDate = now;
       _visaExpiry = twoYearsLater;
@@ -81,8 +88,10 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     }
 
     HelperProfile profile = ref.read(helperProfileProvider);
-    if (widget.helperId != null) {
-      final data = await DbHelper.instance.getHelperById(widget.helperId!);
+    final targetId = widget.helperId ?? profile.id;
+    Map<String, dynamic>? data;
+    if (targetId != null) {
+      data = await DbHelper.instance.getHelperById(targetId);
       if (data != null) {
         profile = HelperProfile.fromMap(data);
       }
@@ -91,8 +100,15 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     _editingHelperId = profile.id;
     _fullNameController.text = profile.fullName;
     _nameController.text = profile.name;
+    _salaryType = (data?['salary_type'] as String?) == 'hourly'
+        ? SalaryType.hourly
+        : SalaryType.monthly;
     _salaryController.text = profile.monthlySalary.toStringAsFixed(0);
     _dailyRateController.text = profile.dailyRate.toStringAsFixed(1);
+    final hourlyVal = (data?['hourly_rate'] as num?)?.toDouble() ?? 0.0;
+    _hourlyRateController.text = hourlyVal > 0
+        ? (hourlyVal % 1 == 0 ? hourlyVal.toStringAsFixed(0) : hourlyVal.toStringAsFixed(1))
+        : '60';
     _foodController.text = profile.foodAllowance.toStringAsFixed(0);
     _contractDate = profile.startDate;
     _visaExpiry = DateTime.tryParse(profile.visaExpiry) ??
@@ -135,6 +151,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     _nameController.dispose();
     _salaryController.dispose();
     _dailyRateController.dispose();
+    _hourlyRateController.dispose();
     _foodController.dispose();
     _annualLeaveController.dispose();
     _unusedLeaveController.dispose();
@@ -207,6 +224,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   Future<void> _saveNewHelper(AppStrings strings) async {
     final salary = double.tryParse(_salaryController.text) ?? 4990;
     final dailyRate = double.tryParse(_dailyRateController.text) ?? (salary / 30);
+    final hourlyRate = double.tryParse(_hourlyRateController.text) ?? 0;
     final food = double.tryParse(_foodController.text) ?? 1236;
     final annualLeaveDays = int.tryParse(_annualLeaveController.text) ?? 7;
     final helperName = _nameController.text.trim().isEmpty
@@ -225,6 +243,11 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
           renewalCount: _renewalCount,
           payDay: _payDay,
         );
+
+    await DbHelper.instance.updateHelper(newId, {
+      'salary_type': _salaryType.name,
+      'hourly_rate': hourlyRate,
+    });
 
     _editingHelperId = newId;
 
@@ -245,6 +268,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   Future<void> _autoSaveProfile() async {
     final salary = double.tryParse(_salaryController.text) ?? 4990;
     final dailyRate = double.tryParse(_dailyRateController.text) ?? (salary / 30);
+    final hourlyRate = double.tryParse(_hourlyRateController.text) ?? 0;
     final food = double.tryParse(_foodController.text) ?? 1236;
     final annualLeaveDays = int.tryParse(_annualLeaveController.text) ?? 7;
     final helperName = _nameController.text.trim();
@@ -262,6 +286,13 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
           renewalCount: _renewalCount,
           payDay: _payDay,
         );
+
+    if (_editingHelperId != null) {
+      await DbHelper.instance.updateHelper(_editingHelperId!, {
+        'salary_type': _salaryType.name,
+        'hourly_rate': hourlyRate,
+      });
+    }
 
     final reminderDate = DateTime(
       _visaExpiry.year,
@@ -329,6 +360,12 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
 
+    String t(String zhHant, String zhHans, String en) => switch (settings.language) {
+          AppLanguage.zhHant => zhHant,
+          AppLanguage.zhHans => zhHans,
+          AppLanguage.en => en,
+        };
+
     if (_isLoading) {
       return Scaffold(
         appBar: AppBar(title: Text(strings.helperProfileTitle)),
@@ -391,33 +428,70 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _salaryController,
-                          keyboardType: TextInputType.number,
-                          onChanged: _onSalaryChanged,
-                          decoration: InputDecoration(
-                            labelText: strings.monthlySalaryLabel,
-                            border: const OutlineInputBorder(),
-                          ),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<SalaryType>(
+                      segments: [
+                        ButtonSegment<SalaryType>(
+                          value: SalaryType.monthly,
+                          label: Text(t('月薪制', '月薪制', 'Monthly')),
+                          icon: const Icon(Icons.calendar_month_outlined),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _dailyRateController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => _scheduleAutoSave(),
-                          decoration: InputDecoration(
-                            labelText: strings.dailyRateLabel,
-                            border: const OutlineInputBorder(),
-                          ),
+                        ButtonSegment<SalaryType>(
+                          value: SalaryType.hourly,
+                          label: Text(t('時薪制', '时薪制', 'Hourly')),
+                          icon: const Icon(Icons.schedule_outlined),
                         ),
-                      ),
-                    ],
+                      ],
+                      selected: {_salaryType},
+                      onSelectionChanged: (Set<SalaryType> newSelection) {
+                        setState(() {
+                          _salaryType = newSelection.first;
+                        });
+                        _scheduleAutoSave();
+                      },
+                    ),
                   ),
+                  const SizedBox(height: 12),
+                  if (_salaryType == SalaryType.monthly)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _salaryController,
+                            keyboardType: TextInputType.number,
+                            onChanged: _onSalaryChanged,
+                            decoration: InputDecoration(
+                              labelText: strings.monthlySalaryLabel,
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _dailyRateController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => _scheduleAutoSave(),
+                            decoration: InputDecoration(
+                              labelText: strings.dailyRateLabel,
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    TextField(
+                      controller: _hourlyRateController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => _scheduleAutoSave(),
+                      decoration: InputDecoration(
+                        labelText: t('時薪 (HK\$)', '时薪 (HK\$)', 'Hourly Rate (HK\$)'),
+                        hintText: t('例如：60', '例如：60', 'e.g. 60'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Row(
                     children: [

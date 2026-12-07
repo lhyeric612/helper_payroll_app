@@ -59,9 +59,29 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
         t('終止合約 / 約滿結算計算機', '终止合约 / 约满结算计算器', 'Termination Settlement Calculator'),
         t('自動計算 Pro-rata 工資及未放有薪年假折現金額', '自动计算 Pro-rata 工资及未放带薪年假折现金额', 'Auto-calculate pro-rata salary & unused annual leave pay'),
       ),
+      (
+        Icons.cloud_sync_outlined,
+        t('雲端備份與自動同步', '云端备份与自动同步', 'Cloud Backup & Auto-Sync'),
+        t('支援 iCloud / Google Drive 自動靜默備份及一鍵還原', '支持 iCloud / Google Drive 自动静默备份及一键还原', 'Auto-sync silently & restore via iCloud / Google Drive'),
+      ),
+      (
+        Icons.notifications_active_outlined,
+        t('自訂放假提醒', '自定义放假提醒', 'Custom Leave Reminders'),
+        t('於僱員休假前 1 至 5 日自動發送手機通知提醒', '于雇员休假前 1 至 5 日自动发送手机通知提醒', 'Get notified 1 to 5 days before scheduled helper leave'),
+      ),
+      (
+        Icons.palette_outlined,
+        t('自訂主題顏色', '自定义主题颜色', 'Custom Theme Colors'),
+        t('解鎖多種個人化配色，打造專屬介面風格', '解锁多种个性化配色，打造专属界面风格', 'Unlock multiple color themes to personalize your app'),
+      ),
+      (
+        Icons.block_outlined,
+        t('隱藏所有廣告', '隐藏所有广告', 'Ad-Free Experience'),
+        t('移除底部橫幅廣告，享受更簡潔流暢的操作體驗', '移除底部横幅广告，享受更简洁流畅的操作体验', 'Remove bottom banner ads for a cleaner experience'),
+      ),
     ];
 
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,

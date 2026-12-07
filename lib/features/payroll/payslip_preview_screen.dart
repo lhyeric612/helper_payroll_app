@@ -224,6 +224,7 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
+    final canSave = !isPro || _hasSigned;
 
     return Scaffold(
       appBar: AppBar(title: Text(strings.payslipPreviewTitle)),
@@ -365,7 +366,7 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
             ),
             const Spacer(),
             if (!_isSaved) ...[
-              if (!_hasSigned)
+              if (isPro && !_hasSigned)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
@@ -377,7 +378,7 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
                 width: double.infinity,
                 height: 50,
                 child: FilledButton.icon(
-                  onPressed: _hasSigned ? () => _savePayrollRecord(strings) : null,
+                  onPressed: canSave ? () => _savePayrollRecord(strings) : null,
                   icon: const Icon(Icons.save_alt),
                   label: Text(strings.savePayrollBtn),
                 ),

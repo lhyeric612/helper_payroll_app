@@ -295,7 +295,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 2. 語言、放假提醒、字體大小、主題顏色、夜間模式
+          // 2. 語言、放假提醒 (PRO)、字體大小、主題顏色 (PRO)、夜間模式
           Card(
             child: Column(
               children: [
@@ -318,7 +318,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.notifications_active_outlined),
-                  title: Text(strings.leaveReminderLabel),
+                  title: Row(
+                    children: [
+                      Text(strings.leaveReminderLabel),
+                      if (!isPro) ...[
+                        const SizedBox(width: 8),
+                        const ProBadge(),
+                      ],
+                    ],
+                  ),
                   trailing: DropdownButton<int>(
                     value: settings.leaveReminderDays,
                     underline: const SizedBox.shrink(),
@@ -329,9 +337,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       DropdownMenuItem(value: 5, child: Text(strings.reminderDays(5))),
                     ],
                     onChanged: (val) {
+                      if (!isPro) {
+                        showPaywallSheet(context);
+                        return;
+                      }
                       if (val != null) notifier.setLeaveReminderDays(val);
                     },
                   ),
+                  onTap: isPro ? null : () => showPaywallSheet(context),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -359,12 +372,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const Icon(Icons.palette_outlined, color: Colors.grey),
                       const SizedBox(width: 16),
                       Text(strings.themeColorLabel, style: const TextStyle(fontSize: 16)),
+                      if (!isPro) ...[
+                        const SizedBox(width: 8),
+                        const ProBadge(),
+                      ],
                       const Spacer(),
                       Row(
                         children: themeColors.map((color) {
                           final isSelected = settings.themeColor.value == color.value;
                           return GestureDetector(
-                            onTap: () => notifier.setThemeColor(color),
+                            onTap: () {
+                              if (!isPro) {
+                                showPaywallSheet(context);
+                                return;
+                              }
+                              notifier.setThemeColor(color);
+                            },
                             child: Container(
                               margin: const EdgeInsets.only(left: 8),
                               width: 24,
@@ -395,7 +418,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 3. 雲端備份
+          // 3. 雲端備份 (PRO)
           Card(
             child: Column(
               children: [
@@ -405,13 +428,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     final lastTimeText = _formatBackupTime(snapshot.data, t);
                     return ListTile(
                       leading: const Icon(Icons.cloud_done_outlined),
-                      title: Text(strings.backupLabel),
+                      title: Row(
+                        children: [
+                          Text(strings.backupLabel),
+                          if (!isPro) ...[
+                            const SizedBox(width: 8),
+                            const ProBadge(),
+                          ],
+                        ],
+                      ),
                       subtitle: Text(
                         '${_backupPlatformLabel(strings)}\n${t('上次備份：$lastTimeText', '上次备份：$lastTimeText', 'Last backup: $lastTimeText')}',
                       ),
                       isThreeLine: true,
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () async {
+                        if (!isPro) {
+                          showPaywallSheet(context);
+                          return;
+                        }
                         await _showBackupDialog(context);
                         if (mounted) setState(() {});
                       },
@@ -421,7 +456,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(height: 1),
                 SwitchListTile(
                   secondary: const Icon(Icons.sync_outlined),
-                  title: Text(t('自動雲端備份', '自动云端备份', 'Auto Cloud Backup')),
+                  title: Row(
+                    children: [
+                      Text(t('自動雲端備份', '自动云端备份', 'Auto Cloud Backup')),
+                      if (!isPro) ...[
+                        const SizedBox(width: 8),
+                        const ProBadge(),
+                      ],
+                    ],
+                  ),
                   subtitle: Text(
                     t(
                       '每次出糧後或每日自動靜默同步',
@@ -429,8 +472,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'Auto-sync silently after payroll or daily',
                     ),
                   ),
-                  value: _autoBackupEnabled,
+                  value: isPro ? _autoBackupEnabled : false,
                   onChanged: (val) async {
+                    if (!isPro) {
+                      showPaywallSheet(context);
+                      return;
+                    }
                     setState(() => _autoBackupEnabled = val);
                     await BackupService.setAutoBackupEnabled(val);
                   },

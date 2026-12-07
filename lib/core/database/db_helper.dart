@@ -21,7 +21,7 @@ class DbHelper {
 
     return await openDatabase(
       path,
-      version: 9,
+      version: 10,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -34,8 +34,10 @@ class DbHelper {
         full_name TEXT DEFAULT '',
         name TEXT NOT NULL,
         start_date TEXT NOT NULL,
+        salary_type TEXT DEFAULT 'monthly',
         monthly_salary REAL NOT NULL,
         daily_rate REAL DEFAULT 166.3,
+        hourly_rate REAL DEFAULT 0,
         food_allowance REAL NOT NULL,
         rest_day_of_week INTEGER NOT NULL,
         visa_expiry TEXT,
@@ -106,6 +108,14 @@ class DbHelper {
     }
     if (oldVersion < 9) {
       await db.execute("ALTER TABLE payroll_records ADD COLUMN payment_method TEXT DEFAULT 'FPS'");
+    }
+    if (oldVersion < 10) {
+      await db.execute("ALTER TABLE helpers ADD COLUMN salary_type TEXT DEFAULT 'monthly'");
+      try {
+        await db.execute("ALTER TABLE helpers ADD COLUMN hourly_rate REAL DEFAULT 0");
+      } catch (_) {
+        // Ignore if hourly_rate already exists from v2 upgrade
+      }
     }
   }
 
