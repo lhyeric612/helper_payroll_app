@@ -8,9 +8,15 @@ import '../../core/providers/subscription_provider.dart';
 import '../../core/widgets/pro_badge.dart';
 import '../subscription/paywall_sheet.dart';
 import 'payslip_preview_screen.dart';
+import '../../main.dart';
 
 class PayrollScreen extends ConsumerStatefulWidget {
-  const PayrollScreen({super.key});
+  final bool showRefreshButton;
+
+  const PayrollScreen({
+    super.key,
+    this.showRefreshButton = true,
+  });
 
   @override
   ConsumerState<PayrollScreen> createState() => _PayrollScreenState();
@@ -295,6 +301,15 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final readOnlyFillColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.grey.shade100;
+
+    ref.listen<int>(refreshTriggerProvider, (prev, next) {
+      _loadHistory();
+      _syncCalendarDataForMonth();
+    });
 
     ref.listen(helperProfileProvider.select((p) => p.id), (_, __) {
       _loadHistory();
@@ -314,10 +329,11 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
       appBar: AppBar(
         title: Text(strings.payrollTitle),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.sync),
-            onPressed: _syncCalendarDataForMonth,
-          ),
+          if (widget.showRefreshButton)
+            IconButton(
+              icon: const Icon(Icons.sync),
+              onPressed: _syncCalendarDataForMonth,
+            ),
         ],
       ),
       body: ListView(
@@ -370,7 +386,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                             labelText: strings.overtimeDays,
                             border: const OutlineInputBorder(),
                             filled: true,
-                            fillColor: Colors.grey.shade100,
+                            fillColor: readOnlyFillColor,
                           ),
                         ),
                       ),
@@ -383,7 +399,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                             labelText: strings.overtimePay,
                             border: const OutlineInputBorder(),
                             filled: true,
-                            fillColor: Colors.grey.shade100,
+                            fillColor: readOnlyFillColor,
                           ),
                         ),
                       ),
@@ -400,7 +416,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                             labelText: strings.unpaidDays,
                             border: const OutlineInputBorder(),
                             filled: true,
-                            fillColor: Colors.grey.shade100,
+                            fillColor: readOnlyFillColor,
                           ),
                         ),
                       ),
@@ -413,7 +429,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                             labelText: strings.unpaidDeduction,
                             border: const OutlineInputBorder(),
                             filled: true,
-                            fillColor: Colors.grey.shade100,
+                            fillColor: readOnlyFillColor,
                           ),
                         ),
                       ),
@@ -479,7 +495,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: Colors.grey.shade700,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                       if (!isPro) ...[
@@ -518,7 +534,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
                               : strings.paymentAmount(method),
                           border: const OutlineInputBorder(),
                           filled: isFirst,
-                          fillColor: isFirst ? Colors.grey.shade100 : null,
+                          fillColor: isFirst ? readOnlyFillColor : null,
                         ),
                         onChanged: isFirst
                             ? null
@@ -667,7 +683,12 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Colors.black54)),
+          Text(
+            label,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
           Text('HK\$ ${amount.toStringAsFixed(1)}'),
         ],
       ),

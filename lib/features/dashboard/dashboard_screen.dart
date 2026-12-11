@@ -3,15 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
+import '../../main.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   final VoidCallback onGoToCalendar;
   final VoidCallback onGoToPayroll;
+  final bool showRefreshButton;
 
   const DashboardScreen({
     super.key,
     required this.onGoToCalendar,
     required this.onGoToPayroll,
+    this.showRefreshButton = true,
   });
 
   @override
@@ -73,6 +76,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
 
+    ref.listen<int>(refreshTriggerProvider, (prev, next) {
+      _loadDashboardData();
+    });
+
     ref.listen(settingsProvider.select((s) => s.leaveReminderDays), (_, __) {
       _loadDashboardData();
     });
@@ -91,10 +98,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       appBar: AppBar(
         title: Text(strings.dashboardTitle),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadDashboardData,
-          ),
+          if (widget.showRefreshButton)
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: _loadDashboardData,
+            ),
         ],
       ),
       body: RefreshIndicator(
@@ -320,7 +328,10 @@ class _StatItem extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(fontSize: 12, color: Colors.black54),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
