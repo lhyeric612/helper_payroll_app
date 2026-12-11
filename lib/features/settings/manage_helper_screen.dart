@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -30,6 +34,7 @@ class ManageHelperScreen extends ConsumerStatefulWidget {
 class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   int? _editingHelperId;
   bool _isLoading = true;
+  bool _isIphoneDuo = false;
   SalaryType _salaryType = SalaryType.monthly;
 
   late final TextEditingController _fullNameController;
@@ -63,7 +68,24 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     _hourlyRateController = TextEditingController();
     _foodController = TextEditingController();
     _annualLeaveController = TextEditingController();
+    _checkDevice();
     _initData();
+  }
+
+  Future<void> _checkDevice() async {
+    if (!kIsWeb && Platform.isIOS) {
+      try {
+        final deviceInfo = DeviceInfoPlugin();
+        final iosInfo = await deviceInfo.iosInfo;
+        final name = iosInfo.name.toLowerCase();
+        final modelName = iosInfo.modelName.toLowerCase();
+        if (name.contains('duo') || modelName.contains('duo')) {
+          if (mounted) {
+            setState(() => _isIphoneDuo = true);
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   Future<void> _initData() async {
@@ -356,6 +378,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     String t(String zhHant, String zhHans, String en) => switch (settings.language) {
           AppLanguage.zhHant => zhHant,
@@ -365,347 +388,409 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
 
     if (_isLoading) {
       return Scaffold(
-        appBar: AppBar(title: Text(strings.helperProfileTitle)),
+        appBar: AppBar(
+          automaticallyImplyLeading: !_isIphoneDuo,
+          title: Text(strings.helperProfileTitle),
+        ),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: !_isIphoneDuo,
         title: Text(widget.isCreatingNew ? strings.addHelperBtn : strings.helperProfileTitle),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Stack(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                strings.helperProfileSection,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              if (!widget.isCreatingNew)
-                Text(
-                  strings.autoSaveHint,
-                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Card(
-            child: Padding(
+          Padding(
+            padding: EdgeInsets.only(right: _isIphoneDuo ? 50 : 0),
+            child: ListView(
               padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: _fullNameController,
-                          onChanged: (_) => _scheduleAutoSave(),
-                          decoration: InputDecoration(
-                            labelText: strings.fullNameLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: _nameController,
-                          onChanged: (_) => _scheduleAutoSave(),
-                          decoration: InputDecoration(
-                            labelText: strings.shortNameLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<SalaryType>(
-                      segments: [
-                        ButtonSegment<SalaryType>(
-                          value: SalaryType.monthly,
-                          label: Text(t('月薪制', '月薪制', 'Monthly')),
-                          icon: const Icon(Icons.calendar_month_outlined),
-                        ),
-                        ButtonSegment<SalaryType>(
-                          value: SalaryType.hourly,
-                          label: Text(t('時薪制', '时薪制', 'Hourly')),
-                          icon: const Icon(Icons.schedule_outlined),
-                        ),
-                      ],
-                      selected: {_salaryType},
-                      onSelectionChanged: (Set<SalaryType> newSelection) {
-                        setState(() {
-                          _salaryType = newSelection.first;
-                        });
-                        _scheduleAutoSave();
-                      },
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      strings.helperProfileSection,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (_salaryType == SalaryType.monthly)
-                    Row(
+                    if (!widget.isCreatingNew)
+                      Text(
+                        strings.autoSaveHint,
+                        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _salaryController,
-                            keyboardType: TextInputType.number,
-                            onChanged: _onSalaryChanged,
-                            decoration: InputDecoration(
-                              labelText: strings.monthlySalaryLabel,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: _dailyRateController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            onChanged: (_) => _scheduleAutoSave(),
-                            decoration: InputDecoration(
-                              labelText: strings.dailyRateLabel,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  else
-                    TextField(
-                      controller: _hourlyRateController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => _scheduleAutoSave(),
-                      decoration: InputDecoration(
-                        labelText: t('時薪 (HK\$)', '时薪 (HK\$)', 'Hourly Rate (HK\$)'),
-                        hintText: t('例如：60', '例如：60', 'e.g. 60'),
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _foodController,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => _scheduleAutoSave(),
-                          decoration: InputDecoration(
-                            labelText: strings.foodAllowanceInputLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          value: _payDay,
-                          decoration: InputDecoration(
-                            labelText: strings.payDayLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                          items: List.generate(31, (i) => i + 1)
-                              .map((day) => DropdownMenuItem(
-                                    value: day,
-                                    child: Text(strings.payDayOption(day)),
-                                  ))
-                              .toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() => _payDay = val);
-                              _scheduleAutoSave();
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(strings.contractDateLabel),
-                    subtitle: Text(DateFormat('yyyy-MM-dd').format(_contractDate)),
-                    trailing: const Icon(Icons.edit_calendar),
-                    onTap: () => _pickDate(
-                      initialDate: _contractDate,
-                      onSelected: _onContractDateSelected,
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(strings.visaExpiryInputLabel),
-                    subtitle: Text(DateFormat('yyyy-MM-dd').format(_visaExpiry)),
-                    trailing: const Icon(Icons.edit_calendar),
-                    onTap: () => _pickDate(
-                      initialDate: _visaExpiry,
-                      onSelected: (d) {
-                        setState(() => _visaExpiry = d);
-                        _scheduleAutoSave();
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _annualLeaveController,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => _scheduleAutoSave(),
-                    decoration: InputDecoration(
-                      labelText: strings.annualLeaveSettingLabel,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  if (!widget.isCreatingNew) ...[
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        Row(
                           children: [
-                            Text(
-                              strings.yearsOfServiceLabel,
-                              style: const TextStyle(fontSize: 13, color: Colors.black54),
+                            Expanded(
+                              flex: 3,
+                              child: TextField(
+                                controller: _fullNameController,
+                                onChanged: (_) => _scheduleAutoSave(),
+                                decoration: InputDecoration(
+                                  labelText: strings.fullNameLabel,
+                                  border: const OutlineInputBorder(),
+                                ),
+                              ),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              strings.yearNumber(_yearsOfService),
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 2,
+                              child: TextField(
+                                controller: _nameController,
+                                onChanged: (_) => _scheduleAutoSave(),
+                                decoration: InputDecoration(
+                                  labelText: strings.shortNameLabel,
+                                  border: const OutlineInputBorder(),
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        FilledButton.icon(
-                          onPressed: () => _renewContract(strings),
-                          icon: const Icon(Icons.autorenew),
-                          label: Text(strings.renewBtn),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<SalaryType>(
+                            segments: [
+                              ButtonSegment<SalaryType>(
+                                value: SalaryType.monthly,
+                                label: Text(t('月薪制', '月薪制', 'Monthly')),
+                                icon: const Icon(Icons.calendar_month_outlined),
+                              ),
+                              ButtonSegment<SalaryType>(
+                                value: SalaryType.hourly,
+                                label: Text(t('時薪制', '时薪制', 'Hourly')),
+                                icon: const Icon(Icons.schedule_outlined),
+                              ),
+                            ],
+                            selected: {_salaryType},
+                            onSelectionChanged: (Set<SalaryType> newSelection) {
+                              setState(() {
+                                _salaryType = newSelection.first;
+                              });
+                              _scheduleAutoSave();
+                            },
+                          ),
                         ),
+                        const SizedBox(height: 12),
+                        if (_salaryType == SalaryType.monthly)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _salaryController,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: _onSalaryChanged,
+                                  decoration: InputDecoration(
+                                    labelText: strings.monthlySalaryLabel,
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextField(
+                                  controller: _dailyRateController,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  onChanged: (_) => _scheduleAutoSave(),
+                                  decoration: InputDecoration(
+                                    labelText: strings.dailyRateLabel,
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          TextField(
+                            controller: _hourlyRateController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => _scheduleAutoSave(),
+                            decoration: InputDecoration(
+                              labelText: t('時薪 (HK\$)', '时薪 (HK\$)', 'Hourly Rate (HK\$)'),
+                              hintText: t('例如：60', '例如：60', 'e.g. 60'),
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _foodController,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) => _scheduleAutoSave(),
+                                decoration: InputDecoration(
+                                  labelText: strings.foodAllowanceInputLabel,
+                                  border: const OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: DropdownButtonFormField<int>(
+                                value: _payDay,
+                                decoration: InputDecoration(
+                                  labelText: strings.payDayLabel,
+                                  border: const OutlineInputBorder(),
+                                ),
+                                items: List.generate(31, (i) => i + 1)
+                                    .map((day) => DropdownMenuItem(
+                                          value: day,
+                                          child: Text(strings.payDayOption(day)),
+                                        ))
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setState(() => _payDay = val);
+                                    _scheduleAutoSave();
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings.contractDateLabel),
+                          subtitle: Text(DateFormat('yyyy-MM-dd').format(_contractDate)),
+                          trailing: const Icon(Icons.edit_calendar),
+                          onTap: () => _pickDate(
+                            initialDate: _contractDate,
+                            onSelected: _onContractDateSelected,
+                          ),
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings.visaExpiryInputLabel),
+                          subtitle: Text(DateFormat('yyyy-MM-dd').format(_visaExpiry)),
+                          trailing: const Icon(Icons.edit_calendar),
+                          onTap: () => _pickDate(
+                            initialDate: _visaExpiry,
+                            onSelected: (d) {
+                              setState(() => _visaExpiry = d);
+                              _scheduleAutoSave();
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _annualLeaveController,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => _scheduleAutoSave(),
+                          decoration: InputDecoration(
+                            labelText: strings.annualLeaveSettingLabel,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                        if (!widget.isCreatingNew) ...[
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    strings.yearsOfServiceLabel,
+                                    style: const TextStyle(fontSize: 13, color: Colors.black54),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    strings.yearNumber(_yearsOfService),
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              FilledButton.icon(
+                                onPressed: () => _renewContract(strings),
+                                icon: const Icon(Icons.autorenew),
+                                label: Text(strings.renewBtn),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                if (widget.isCreatingNew && !_isIphoneDuo)
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton.icon(
+                      onPressed: () => _saveNewHelper(strings),
+                      icon: const Icon(Icons.save),
+                      label: Text(strings.saveNewHelperBtn),
+                    ),
+                  )
+                else if (!widget.isCreatingNew) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: () {
+                        if (!isPro) {
+                          showPaywallSheet(context);
+                          return;
+                        }
+                        setState(() {
+                          _showTerminateCalculator = !_showTerminateCalculator;
+                        });
+                      },
+                      icon: Icon(_showTerminateCalculator ? Icons.expand_less : Icons.cancel_outlined),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_showTerminateCalculator ? strings.collapseTerminateBtn : strings.terminateContractBtn),
+                          if (!isPro) ...[
+                            const SizedBox(width: 8),
+                            const ProBadge(),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_showTerminateCalculator) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      strings.settlementCalcTitle,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(strings.lastWorkingDayLabel),
+                              subtitle: Text(DateFormat('yyyy-MM-dd').format(_lastWorkDate)),
+                              trailing: const Icon(Icons.calendar_today),
+                              onTap: () => _pickDate(
+                                initialDate: _lastWorkDate,
+                                onSelected: (d) => setState(() => _lastWorkDate = d),
+                              ),
+                            ),
+                            TextField(
+                              controller: _unusedLeaveController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: InputDecoration(
+                                labelText: strings.unusedAnnualLeaveLabel,
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                onPressed: _calculateSettlement,
+                                child: Text(strings.calcSettlementBtn),
+                              ),
+                            ),
+                            if (_totalSettlement != null) ...[
+                              const Divider(height: 24),
+                              _resultRow(strings.proRataPayLabel, _proRataPay!),
+                              _resultRow(strings.unusedLeaveCashLabel, _leavePay!),
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    strings.totalSettlementLabel,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                  ),
+                                  Text(
+                                    'HK\$ ${_totalSettlement!.toStringAsFixed(1)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
+                                      color: Theme.of(context).colorScheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          if (_isIphoneDuo)
+            Positioned(
+              right: 8,
+              bottom: widget.isCreatingNew ? 256 : 320,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: LiquidGlassContainer(
+                      config: const LiquidGlassConfig(
+                        effect: CNGlassEffect.regular,
+                        shape: CNGlassEffectShape.circle,
+                        interactive: true,
+                      ),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          color: isDark ? Colors.white : Colors.black87,
+                          size: 22,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.isCreatingNew) ...[
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () => _saveNewHelper(strings),
+                      child: LiquidGlassContainer(
+                        config: const LiquidGlassConfig(
+                          effect: CNGlassEffect.regular,
+                          shape: CNGlassEffectShape.circle,
+                          interactive: true,
+                        ),
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Icon(
+                            Icons.save_rounded,
+                            color: isDark ? Colors.white : Colors.black87,
+                            size: 24,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-
-          if (widget.isCreatingNew)
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: FilledButton.icon(
-                onPressed: () => _saveNewHelper(strings),
-                icon: const Icon(Icons.save),
-                label: Text(strings.saveNewHelperBtn),
-              ),
-            )
-          else ...[
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.red,
-                  side: const BorderSide(color: Colors.red),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                onPressed: () {
-                  if (!isPro) {
-                    showPaywallSheet(context);
-                    return;
-                  }
-                  setState(() {
-                    _showTerminateCalculator = !_showTerminateCalculator;
-                  });
-                },
-                icon: Icon(_showTerminateCalculator ? Icons.expand_less : Icons.cancel_outlined),
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_showTerminateCalculator ? strings.collapseTerminateBtn : strings.terminateContractBtn),
-                    if (!isPro) ...[
-                      const SizedBox(width: 8),
-                      const ProBadge(),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            if (_showTerminateCalculator) ...[
-              const SizedBox(height: 20),
-              Text(
-                strings.settlementCalcTitle,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(strings.lastWorkingDayLabel),
-                        subtitle: Text(DateFormat('yyyy-MM-dd').format(_lastWorkDate)),
-                        trailing: const Icon(Icons.calendar_today),
-                        onTap: () => _pickDate(
-                          initialDate: _lastWorkDate,
-                          onSelected: (d) => setState(() => _lastWorkDate = d),
-                        ),
-                      ),
-                      TextField(
-                        controller: _unusedLeaveController,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: strings.unusedAnnualLeaveLabel,
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: _calculateSettlement,
-                          child: Text(strings.calcSettlementBtn),
-                        ),
-                      ),
-                      if (_totalSettlement != null) ...[
-                        const Divider(height: 24),
-                        _resultRow(strings.proRataPayLabel, _proRataPay!),
-                        _resultRow(strings.unusedLeaveCashLabel, _leavePay!),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              strings.totalSettlementLabel,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                            ),
-                            Text(
-                              'HK\$ ${_totalSettlement!.toStringAsFixed(1)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 18,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
         ],
       ),
     );

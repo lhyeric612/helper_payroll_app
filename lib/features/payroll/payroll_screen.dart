@@ -326,353 +326,346 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     final paymentError = _getPaymentValidationError(netPay, strings);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(strings.payrollTitle),
-        actions: [
-          if (widget.showRefreshButton)
-            IconButton(
-              icon: const Icon(Icons.sync),
-              onPressed: _syncCalendarDataForMonth,
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.chevron_left),
-                    onPressed: () => _changeMonth(-1),
-                  ),
-                  Text(
-                    payMonthStr,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.chevron_right),
-                    onPressed: _isCurrentMonth ? null : () => _changeMonth(1),
-                  ),
-                ],
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left),
+                      onPressed: () => _changeMonth(-1),
+                    ),
+                    Text(
+                      payMonthStr,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right),
+                      onPressed: _isCurrentMonth ? null : () => _changeMonth(1),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.helperLabel(profile.name),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const Divider(height: 24),
-                  _infoRow(strings.basicSalary, profile.monthlySalary),
-                  _infoRow(strings.foodAllowance, profile.foodAllowance),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _overtimeDaysController,
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: strings.overtimeDays,
-                            border: const OutlineInputBorder(),
-                            filled: true,
-                            fillColor: readOnlyFillColor,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _overtimePayController,
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: strings.overtimePay,
-                            border: const OutlineInputBorder(),
-                            filled: true,
-                            fillColor: readOnlyFillColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _unpaidDaysController,
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: strings.unpaidDays,
-                            border: const OutlineInputBorder(),
-                            filled: true,
-                            fillColor: readOnlyFillColor,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _unpaidDeductionController,
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: strings.unpaidDeduction,
-                            border: const OutlineInputBorder(),
-                            filled: true,
-                            fillColor: readOnlyFillColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _bonusController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: strings.bonusLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                          onChanged: (_) {
-                            _recalculateFirstPayment();
-                            setState(() {});
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _deductionController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: strings.deductionLabel,
-                            border: const OutlineInputBorder(),
-                          ),
-                          onChanged: (_) {
-                            _recalculateFirstPayment();
-                            setState(() {});
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        strings.netPayLabel,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'HK\$ ${netPay.toStringAsFixed(1)}',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.teal,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 24),
-                  Row(
-                    children: [
-                      Text(
-                        strings.paymentMethodsLabel,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (!isPro) ...[
-                        const SizedBox(width: 6),
-                        const ProBadge(fontSize: 9),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: _availablePayments.map((method) {
-                      final isSelected = _selectedPayments.contains(method);
-                      return FilterChip(
-                        label: Text(method),
-                        selected: isSelected,
-                        onSelected: (selected) => _togglePaymentMethod(method, selected),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  ...List.generate(_selectedPayments.length, (index) {
-                    final method = _selectedPayments[index];
-                    final isFirst = index == 0;
-                    final controller = _paymentControllers[method]!;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: TextField(
-                        controller: controller,
-                        readOnly: isFirst,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: isFirst
-                              ? strings.paymentAutoBalance(method)
-                              : strings.paymentAmount(method),
-                          border: const OutlineInputBorder(),
-                          filled: isFirst,
-                          fillColor: isFirst ? readOnlyFillColor : null,
-                        ),
-                        onChanged: isFirst
-                            ? null
-                            : (_) {
-                                _recalculateFirstPayment();
-                                setState(() {});
-                              },
-                      ),
-                    );
-                  }),
-                  if (paymentError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.error_outline, color: Colors.red, size: 18),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              paymentError,
-                              style: const TextStyle(
-                                color: Colors.red,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                              ),
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      strings.helperLabel(profile.name),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const Divider(height: 24),
+                    _infoRow(strings.basicSalary, profile.monthlySalary),
+                    _infoRow(strings.foodAllowance, profile.foodAllowance),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _overtimeDaysController,
+                            readOnly: true,
+                            decoration: InputDecoration(
+                              labelText: strings.overtimeDays,
+                              border: const OutlineInputBorder(),
+                              filled: true,
+                              fillColor: readOnlyFillColor,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _overtimePayController,
+                            readOnly: true,
+                            decoration: InputDecoration(
+                              labelText: strings.overtimePay,
+                              border: const OutlineInputBorder(),
+                              filled: true,
+                              fillColor: readOnlyFillColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _unpaidDaysController,
+                            readOnly: true,
+                            decoration: InputDecoration(
+                              labelText: strings.unpaidDays,
+                              border: const OutlineInputBorder(),
+                              filled: true,
+                              fillColor: readOnlyFillColor,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _unpaidDeductionController,
+                            readOnly: true,
+                            decoration: InputDecoration(
+                              labelText: strings.unpaidDeduction,
+                              border: const OutlineInputBorder(),
+                              filled: true,
+                              fillColor: readOnlyFillColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _bonusController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: strings.bonusLabel,
+                              border: const OutlineInputBorder(),
+                            ),
+                            onChanged: (_) {
+                              _recalculateFirstPayment();
+                              setState(() {});
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _deductionController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: strings.deductionLabel,
+                              border: const OutlineInputBorder(),
+                            ),
+                            onChanged: (_) {
+                              _recalculateFirstPayment();
+                              setState(() {});
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          strings.netPayLabel,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          'HK\$ ${netPay.toStringAsFixed(1)}',
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.teal,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    Row(
+                      children: [
+                        Text(
+                          strings.paymentMethodsLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (!isPro) ...[
+                          const SizedBox(width: 6),
+                          const ProBadge(fontSize: 9),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: _availablePayments.map((method) {
+                        final isSelected = _selectedPayments.contains(method);
+                        return FilterChip(
+                          label: Text(method),
+                          selected: isSelected,
+                          onSelected: (selected) => _togglePaymentMethod(method, selected),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    ...List.generate(_selectedPayments.length, (index) {
+                      final method = _selectedPayments[index];
+                      final isFirst = index == 0;
+                      final controller = _paymentControllers[method]!;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TextField(
+                          controller: controller,
+                          readOnly: isFirst,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: isFirst
+                                ? strings.paymentAutoBalance(method)
+                                : strings.paymentAmount(method),
+                            border: const OutlineInputBorder(),
+                            filled: isFirst,
+                            fillColor: isFirst ? readOnlyFillColor : null,
+                          ),
+                          onChanged: isFirst
+                              ? null
+                              : (_) {
+                                  _recalculateFirstPayment();
+                                  setState(() {});
+                                },
+                        ),
+                      );
+                    }),
+                    if (paymentError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                paymentError,
+                                style: const TextStyle(
+                                  color: Colors.red,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: paymentError != null
-                ? null
-                : () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => PayslipPreviewScreen(
-                          helperId: profile.id,
-                          helperName: profile.name,
-                          payMonth: payMonthStr,
-                          baseSalary: profile.monthlySalary,
-                          foodAllowance: profile.foodAllowance,
-                          overtimePay: overtimePay,
-                          unpaidLeaveDays: unpaidDays,
-                          unpaidLeaveDeduction: unpaidDeduction,
-                          bonus: bonus,
-                          deduction: deduction,
-                          paymentMethod: _formatPaymentMethodString(),
-                          onSaved: _loadHistory,
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: paymentError != null
+                  ? null
+                  : () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PayslipPreviewScreen(
+                            helperId: profile.id,
+                            helperName: profile.name,
+                            payMonth: payMonthStr,
+                            baseSalary: profile.monthlySalary,
+                            foodAllowance: profile.foodAllowance,
+                            overtimePay: overtimePay,
+                            unpaidLeaveDays: unpaidDays,
+                            unpaidLeaveDeduction: unpaidDeduction,
+                            bonus: bonus,
+                            deduction: deduction,
+                            paymentMethod: _formatPaymentMethodString(),
+                            onSaved: _loadHistory,
+                          ),
                         ),
-                      ),
-                    );
-                  },
-            icon: const Icon(Icons.receipt_long),
-            label: Text(strings.previewBtn),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            strings.payrollHistoryTitle,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 10),
-          if (_history.isEmpty)
-            Card(
-              child: ListTile(
-                title: Text(strings.noPayrollHistory),
-                subtitle: Text(strings.noPayrollHistorySub),
-              ),
-            )
-          else
-            ..._history.map((item) {
-              final itemOvertimePay = (item['overtime_pay'] as num?)?.toDouble() ?? 0;
-              final itemUnpaidDays = (item['unpaid_leave_days'] as num?)?.toDouble() ?? 0;
-              final itemUnpaidDeduction =
-                  (item['unpaid_leave_deduction'] as num?)?.toDouble() ?? 0;
-              final itemBonus = (item['bonus'] as num?)?.toDouble() ?? 0;
-              final itemDeduction = (item['deduction'] as num?)?.toDouble() ?? 0;
-              final itemNetPay = (item['net_pay'] as num).toDouble();
-              final itemSignature = item['signature_data'] as String?;
-              final itemPaymentMethod = item['payment_method'] as String?;
-              return Card(
+                      );
+                    },
+              icon: const Icon(Icons.receipt_long),
+              label: Text(strings.previewBtn),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              strings.payrollHistoryTitle,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            if (_history.isEmpty)
+              Card(
                 child: ListTile(
-                  leading: const Icon(Icons.history, color: Colors.teal),
-                  title: Text(strings.payslipTitle(item['pay_month'] as String)),
-                  subtitle: Text(
-                    '${strings.paidDateLabel((item['paid_date'] as String?) ?? '-')}${itemPaymentMethod != null && itemPaymentMethod.isNotEmpty ? ' · $itemPaymentMethod' : ''}',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'HK\$ ${itemNetPay.toStringAsFixed(1)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.teal,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        onPressed: () => _deletePayrollRecord(
-                          item['id'] as int,
-                          item['pay_month'] as String,
-                        ),
-                      ),
-                    ],
-                  ),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => PayslipPreviewScreen(
-                          helperId: profile.id,
-                          helperName: profile.name,
-                          payMonth: item['pay_month'] as String,
-                          baseSalary: (item['base_salary'] as num).toDouble(),
-                          foodAllowance: (item['food_allowance'] as num).toDouble(),
-                          overtimePay: itemOvertimePay,
-                          unpaidLeaveDays: itemUnpaidDays,
-                          unpaidLeaveDeduction: itemUnpaidDeduction,
-                          bonus: itemBonus,
-                          deduction: itemDeduction,
-                          isSavedRecord: true,
-                          signatureData: itemSignature,
-                          paymentMethod: itemPaymentMethod,
-                        ),
-                      ),
-                    );
-                  },
+                  title: Text(strings.noPayrollHistory),
+                  subtitle: Text(strings.noPayrollHistorySub),
                 ),
-              );
-            }),
-        ],
+              )
+            else
+              ..._history.map((item) {
+                final itemOvertimePay = (item['overtime_pay'] as num?)?.toDouble() ?? 0;
+                final itemUnpaidDays = (item['unpaid_leave_days'] as num?)?.toDouble() ?? 0;
+                final itemUnpaidDeduction =
+                    (item['unpaid_leave_deduction'] as num?)?.toDouble() ?? 0;
+                final itemBonus = (item['bonus'] as num?)?.toDouble() ?? 0;
+                final itemDeduction = (item['deduction'] as num?)?.toDouble() ?? 0;
+                final itemNetPay = (item['net_pay'] as num).toDouble();
+                final itemSignature = item['signature_data'] as String?;
+                final itemPaymentMethod = item['payment_method'] as String?;
+                return Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.history, color: Colors.teal),
+                    title: Text(strings.payslipTitle(item['pay_month'] as String)),
+                    subtitle: Text(
+                      '${strings.paidDateLabel((item['paid_date'] as String?) ?? '-')}${itemPaymentMethod != null && itemPaymentMethod.isNotEmpty ? ' · $itemPaymentMethod' : ''}',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'HK\$ ${itemNetPay.toStringAsFixed(1)}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Colors.teal,
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () => _deletePayrollRecord(
+                            item['id'] as int,
+                            item['pay_month'] as String,
+                          ),
+                        ),
+                      ],
+                    ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PayslipPreviewScreen(
+                            helperId: profile.id,
+                            helperName: profile.name,
+                            payMonth: item['pay_month'] as String,
+                            baseSalary: (item['base_salary'] as num).toDouble(),
+                            foodAllowance: (item['food_allowance'] as num).toDouble(),
+                            overtimePay: itemOvertimePay,
+                            unpaidLeaveDays: itemUnpaidDays,
+                            unpaidLeaveDeduction: itemUnpaidDeduction,
+                            bonus: itemBonus,
+                            deduction: itemDeduction,
+                            isSavedRecord: true,
+                            signatureData: itemSignature,
+                            paymentMethod: itemPaymentMethod,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }),
+          ],
+        ),
       ),
     );
   }

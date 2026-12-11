@@ -134,7 +134,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(
-                    right: _isIphoneDuo ? 72 : 0,
+                    right: _isIphoneDuo ? 0 : 0,
                   ),
                   child: IndexedStack(
                     index: _currentIndex,
