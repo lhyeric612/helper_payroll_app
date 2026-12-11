@@ -5,9 +5,15 @@ import 'package:table_calendar/table_calendar.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
+import '../../main.dart';
 
 class CalendarScreen extends ConsumerStatefulWidget {
-  const CalendarScreen({super.key});
+  final bool showFab;
+
+  const CalendarScreen({
+    super.key,
+    this.showFab = true,
+  });
 
   @override
   ConsumerState<CalendarScreen> createState() => _CalendarScreenState();
@@ -319,6 +325,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final strings = AppStrings(settings.language);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    ref.listen<int>(addLeaveTriggerProvider, (prev, next) {
+      _showAddRecordDialog(strings);
+    });
+
     ref.listen(helperProfileProvider.select((p) => p.id), (_, __) {
       _initAndLoad();
     });
@@ -336,11 +346,13 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         : const ['日', '一', '二', '三', '四', '五', '六'];
 
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddRecordDialog(strings),
-        icon: const Icon(Icons.add),
-        label: Text(strings.addLeaveOrOtBtn),
-      ),
+      floatingActionButton: widget.showFab
+          ? FloatingActionButton.extended(
+              onPressed: () => _showAddRecordDialog(strings),
+              icon: const Icon(Icons.add),
+              label: Text(strings.addLeaveOrOtBtn),
+            )
+          : null,
       body: SafeArea(
         child: Column(
           children: [

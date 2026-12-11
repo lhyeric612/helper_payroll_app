@@ -17,6 +17,9 @@ import 'features/settings/settings_screen.dart';
 /// 用於喺 iPhone Duo 右側懸浮 Refresh 掣觸發頁面重新整理
 final refreshTriggerProvider = StateProvider<int>((ref) => 0);
 
+/// 用於喺 iPhone Duo 右側懸浮 Add 掣觸發月曆頁登記假期 / OT
+final addLeaveTriggerProvider = StateProvider<int>((ref) => 0);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationService.instance.init();
@@ -112,7 +115,9 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         onGoToPayroll: () => setState(() => _currentIndex = 2),
         showRefreshButton: !_isIphoneDuo,
       ),
-      const CalendarScreen(),
+      CalendarScreen(
+        showFab: !_isIphoneDuo,
+      ),
       PayrollScreen(
         showRefreshButton: !_isIphoneDuo,
       ),
@@ -132,17 +137,14 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
           Column(
             children: [
               Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: _isIphoneDuo ? 0 : 0,
-                  ),
-                  child: IndexedStack(
-                    index: _currentIndex,
-                    children: pages,
-                  ),
+                child: IndexedStack(
+                  index: _currentIndex,
+                  children: pages,
                 ),
               ),
-              const AdBannerWidget(),
+              AdBannerWidget(
+                rightPadding: _isIphoneDuo ? 76 : 0,
+              ),
             ],
           ),
           if (_isIphoneDuo)
@@ -174,6 +176,30 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                       ),
                     ),
                   ),
+                  if (_currentIndex == 1) ...[
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () {
+                        ref.read(addLeaveTriggerProvider.notifier).state++;
+                      },
+                      child: LiquidGlassContainer(
+                        config: const LiquidGlassConfig(
+                          effect: CNGlassEffect.regular,
+                          shape: CNGlassEffectShape.circle,
+                          interactive: true,
+                        ),
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Icon(
+                            Icons.add_rounded,
+                            color: isDark ? Colors.white : Colors.black87,
+                            size: 26,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   // 垂直 Liquid Glass Tab Bar 膠囊
                   LiquidGlassContainer(

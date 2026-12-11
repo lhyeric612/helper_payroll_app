@@ -6,7 +6,12 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../providers/subscription_provider.dart';
 
 class AdBannerWidget extends ConsumerStatefulWidget {
-  const AdBannerWidget({super.key});
+  final double rightPadding;
+
+  const AdBannerWidget({
+    super.key,
+    this.rightPadding = 0,
+  });
 
   @override
   ConsumerState<AdBannerWidget> createState() => _AdBannerWidgetState();
@@ -15,6 +20,7 @@ class AdBannerWidget extends ConsumerStatefulWidget {
 class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
+  int? _lastWidth;
 
   String get _adUnitId {
     if (Platform.isAndroid) {
@@ -26,18 +32,45 @@ class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      _loadAd();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _checkAndLoadAd();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdBannerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rightPadding != widget.rightPadding) {
+      _checkAndLoadAd();
     }
   }
 
-  void _loadAd() {
-    _bannerAd = BannerAd(
+  void _checkAndLoadAd() {
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final availableWidth =
+          (MediaQuery.sizeOf(context).width - widget.rightPadding).truncate();
+      if (_lastWidth != availableWidth && availableWidth > 0) {
+        _lastWidth = availableWidth;
+        _loadAd(availableWidth);
+      }
+    }
+  }
+
+  Future<void> _loadAd(int width) async {
+    final adaptiveSize =
+        await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(width);
+    if (!mounted) return;
+
+    final adSize = adaptiveSize ?? AdSize.banner;
+
+    _bannerAd?.dispose();
+    _bannerAd = null;
+    setState(() => _isLoaded = false);
+
+    final banner = BannerAd(
       adUnitId: _adUnitId,
       request: const AdRequest(),
-      size: AdSize.banner,
+      size: adSize,
       listener: BannerAdListener(
         onAdLoaded: (ad) {
           if (mounted) setState(() => _isLoaded = true);
@@ -46,7 +79,13 @@ class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
           ad.dispose();
         },
       ),
-    )..load();
+    );
+    await banner.load();
+    if (mounted) {
+      _bannerAd = banner;
+    } else {
+      banner.dispose();
+    }
   }
 
   @override
@@ -62,11 +101,15 @@ class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
       return const SizedBox.shrink();
     }
 
-    return Container(
-      color: Theme.of(context).colorScheme.surface,
-      width: _bannerAd!.size.width.toDouble(),
-      height: _bannerAd!.size.height.toDouble(),
-      child: AdWidget(ad: _bannerAd!),
+    return Padding(
+      padding: EdgeInsets.only(right: widget.rightPadding),
+      child: Container(
+        color: Theme.of(context).colorScheme.surface,
+        width: double.infinity,
+        height: _bannerAd!.size.height.toDouble(),
+        alignment: Alignment.center,
+        child: AdWidget(ad: _bannerAd!),
+      ),
     );
   }
 }
