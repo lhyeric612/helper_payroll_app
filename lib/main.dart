@@ -3,6 +3,7 @@ import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -79,11 +80,22 @@ class MainScaffold extends ConsumerStatefulWidget {
 class _MainScaffoldState extends ConsumerState<MainScaffold> {
   int _currentIndex = 0;
   bool _isIphoneDuo = false;
+  bool _isTabExpanded = true;
 
   @override
   void initState() {
     super.initState();
     _checkDevice();
+  }
+
+  void _onTabSelected(int index) {
+    if (_currentIndex != index) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() {
+      _currentIndex = index;
+      _isTabExpanded = true;
+    });
   }
 
   Future<void> _checkDevice() async {
@@ -111,8 +123,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
     final List<Widget> pages = [
       DashboardScreen(
-        onGoToCalendar: () => setState(() => _currentIndex = 1),
-        onGoToPayroll: () => setState(() => _currentIndex = 2),
+        onGoToCalendar: () => _onTabSelected(1),
+        onGoToPayroll: () => _onTabSelected(2),
         showRefreshButton: !_isIphoneDuo,
       ),
       CalendarScreen(
@@ -131,15 +143,33 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       (Icons.settings_outlined, Icons.settings, strings.navSettings),
     ];
 
+    final double itemHeight = _isTabExpanded ? 52.0 : 44.0;
+    final double itemWidth = _isTabExpanded ? 60.0 : 44.0;
+
     return Scaffold(
       body: Stack(
         children: [
           Column(
             children: [
               Expanded(
-                child: IndexedStack(
-                  index: _currentIndex,
-                  children: pages,
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (notification) {
+                    if (_isIphoneDuo &&
+                        notification is ScrollUpdateNotification &&
+                        notification.metrics.axis == Axis.vertical) {
+                      final delta = notification.scrollDelta ?? 0;
+                      if (delta > 6 && _isTabExpanded) {
+                        setState(() => _isTabExpanded = false);
+                      } else if (delta < -6 && !_isTabExpanded) {
+                        setState(() => _isTabExpanded = true);
+                      }
+                    }
+                    return false;
+                  },
+                  child: IndexedStack(
+                    index: _currentIndex,
+                    children: pages,
+                  ),
                 ),
               ),
               AdBannerWidget(
@@ -154,9 +184,10 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 獨立圓形 Refresh 按鈕（似圖一嘅圓形 Menu 按鈕）
+                  // 獨立圓形 Refresh 按鈕
                   GestureDetector(
                     onTap: () {
+                      HapticFeedback.lightImpact();
                       ref.read(refreshTriggerProvider.notifier).state++;
                     },
                     child: LiquidGlassContainer(
@@ -180,6 +211,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                     const SizedBox(height: 12),
                     GestureDetector(
                       onTap: () {
+                        HapticFeedback.lightImpact();
                         ref.read(addLeaveTriggerProvider.notifier).state++;
                       },
                       child: LiquidGlassContainer(
@@ -201,7 +233,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  // 垂直 Liquid Glass Tab Bar 膠囊
+                  // WhatsApp / Spotify 風格：流體滑動膠囊 + 跟隨捲動自動收合
                   LiquidGlassContainer(
                     config: const LiquidGlassConfig(
                       effect: CNGlassEffect.regular,
@@ -210,57 +242,89 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 10,
+                        vertical: 8,
                         horizontal: 6,
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: List.generate(navItems.length, (index) {
-                          final item = navItems[index];
-                          final isSelected = _currentIndex == index;
-                          final color = isSelected
-                              ? (isDark ? Colors.white : themeColor)
-                              : (isDark ? Colors.white70 : Colors.black54);
-
-                          return GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _currentIndex = index),
-                            child: Container(
-                              width: 56,
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: isSelected
-                                  ? BoxDecoration(
-                                      color: (isDark ? Colors.white : themeColor)
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(20),
-                                    )
-                                  : null,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    isSelected ? item.$2 : item.$1,
-                                    color: color,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item.$3,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: isSelected
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                      color: color,
-                                    ),
-                                  ),
-                                ],
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        width: itemWidth,
+                        height: itemHeight * navItems.length,
+                        child: Stack(
+                          children: [
+                            // 滑動選中膠囊背景
+                            AnimatedPositioned(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutBack,
+                              top: _currentIndex * itemHeight,
+                              left: 0,
+                              right: 0,
+                              height: itemHeight,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: (isDark ? Colors.white : themeColor)
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
                               ),
                             ),
-                          );
-                        }),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(navItems.length, (index) {
+                                final item = navItems[index];
+                                final isSelected = _currentIndex == index;
+                                final color = isSelected
+                                    ? (isDark ? Colors.white : themeColor)
+                                    : (isDark ? Colors.white70 : Colors.black54);
+
+                                return GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _onTabSelected(index),
+                                  child: SizedBox(
+                                    width: itemWidth,
+                                    height: itemHeight,
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        AnimatedScale(
+                                          scale: isSelected ? 1.12 : 1.0,
+                                          duration: const Duration(milliseconds: 200),
+                                          curve: Curves.easeOutBack,
+                                          child: Icon(
+                                            isSelected ? item.$2 : item.$1,
+                                            color: color,
+                                            size: 22,
+                                          ),
+                                        ),
+                                        AnimatedSize(
+                                          duration: const Duration(milliseconds: 200),
+                                          curve: Curves.easeOutCubic,
+                                          child: _isTabExpanded
+                                              ? Padding(
+                                                  padding: const EdgeInsets.only(top: 2),
+                                                  child: Text(
+                                                    item.$3,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight: isSelected
+                                                          ? FontWeight.bold
+                                                          : FontWeight.normal,
+                                                      color: color,
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
