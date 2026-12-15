@@ -111,67 +111,202 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   }
 
   Future<void> _showAddRecordDialog(AppStrings strings) async {
-    String selectedType = 'ANNUAL';
+    String t(String zhHant, String zhHans, String en) => switch (strings.lang) {
+          AppLanguage.zhHant => zhHant,
+          AppLanguage.zhHans => zhHans,
+          AppLanguage.en => en,
+        };
+
+    final helper = ref.read(helperProfileProvider);
+    final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
+    final isStatutoryDay = _allRecords.any(
+      (r) => r['date'] == dateStr && r['type'] == 'STATUTORY',
+    );
+
+    // 選單選項：ANNUAL, SICK, UNPAID, WORK_DAY (合併原本嘅 OT 同 WORK_ON_HOLIDAY)
+    String selectedCategory = 'ANNUAL';
+    // 當 selectedCategory == 'WORK_DAY' 時，選擇補償方式：'COMPENSATE' (補假) 或 'PAY' (補錢/OT)
+    String compensationMode = 'COMPENSATE';
     final noteController = TextEditingController();
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(strings.selectRecordType),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                value: selectedType,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-                items: [
-                  DropdownMenuItem(value: 'ANNUAL', child: Text(strings.leaveTypeLabel('ANNUAL'))),
-                  DropdownMenuItem(value: 'SICK', child: Text(strings.leaveTypeLabel('SICK'))),
-                  DropdownMenuItem(value: 'UNPAID', child: Text(strings.leaveTypeLabel('UNPAID'))),
-                  DropdownMenuItem(value: 'OT', child: Text(strings.leaveTypeLabel('OT'))),
-                  DropdownMenuItem(value: 'WORK_ON_HOLIDAY', child: Text(strings.leaveTypeLabel('WORK_ON_HOLIDAY'))),
+        builder: (context, setDialogState) {
+          final isWorkDay = selectedCategory == 'WORK_DAY';
+          final compDays = isStatutoryDay ? 90 : 30;
+          final deadlinePreview = DateFormat('yyyy-MM-dd').format(
+            _selectedDay.add(Duration(days: compDays)),
+          );
+
+          return AlertDialog(
+            title: Text(strings.selectRecordType),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: selectedCategory,
+                    decoration: const InputDecoration(border: OutlineInputBorder()),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'ANNUAL',
+                        child: Text(strings.leaveTypeLabel('ANNUAL')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'SICK',
+                        child: Text(strings.leaveTypeLabel('SICK')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'UNPAID',
+                        child: Text(strings.leaveTypeLabel('UNPAID')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'WORK_DAY',
+                        child: Text(
+                          t('假日開工 / 加班', '假日开工 / 加班', 'Holiday Work / OT'),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        setDialogState(() {
+                          selectedCategory = val;
+                          if (isStatutoryDay) {
+                            compensationMode = 'COMPENSATE';
+                          }
+                        });
+                      }
+                    },
+                  ),
+                  if (isWorkDay) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      t('補償方式', '补偿方式', 'Compensation'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        segments: [
+                          ButtonSegment<String>(
+                            value: 'COMPENSATE',
+                            icon: const Icon(Icons.event_repeat),
+                            label: Text(t('補假', '补假', 'Time Off')),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'PAY',
+                            icon: const Icon(Icons.payments_outlined),
+                            label: Text(t('補錢 (OT)', '补钱 (OT)', 'OT Pay')),
+                          ),
+                        ],
+                        selected: {compensationMode},
+                        onSelectionChanged: (sel) {
+                          setDialogState(() => compensationMode = sel.first);
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: (compensationMode == 'COMPENSATE'
+                                ? Colors.orange
+                                : Colors.redAccent)
+                            .withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (compensationMode == 'COMPENSATE') ...[
+                            Text(
+                              t(
+                                '將列入「待補假」，建議於 $deadlinePreview 前（$compDays 日內）安排補假。',
+                                '将列入「待补假」，建议于 $deadlinePreview 前（$compDays 日内）安排补假。',
+                                'Added to pending time-off. Recommended to compensate by $deadlinePreview (within $compDays days).',
+                              ),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ] else ...[
+                            Text(
+                              t(
+                                '將計入本月加班費（參考日薪：HK\$ ${helper.dailyRate.toStringAsFixed(1)}）。',
+                                '将计入本月加班费（参考日薪：HK\$ ${helper.dailyRate.toStringAsFixed(1)}）。',
+                                'Added to monthly OT pay (Ref. daily rate: HK\$ ${helper.dailyRate.toStringAsFixed(1)}).',
+                              ),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            if (isStatutoryDay) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                t(
+                                  '提示：當日為法定勞工假期，按《僱傭條例》一般須安排補假而不可補錢代替。',
+                                  '提示：当日为法定劳工假期，按《雇佣条例》一般须安排补假而不可补钱代替。',
+                                  'Note: Statutory holidays generally require compensatory leave rather than pay in lieu.',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.deepOrange,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteController,
+                    decoration: InputDecoration(
+                      labelText: strings.noteOptional,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
                 ],
-                onChanged: (val) {
-                  if (val != null) setDialogState(() => selectedType = val);
-                },
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: noteController,
-                decoration: InputDecoration(
-                  labelText: strings.noteOptional,
-                  border: const OutlineInputBorder(),
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(strings.cancelBtn),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(strings.confirmBtn),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(strings.cancelBtn),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(strings.confirmBtn),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
     if (confirmed == true) {
-      final helperId = ref.read(helperProfileProvider).id;
-      final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
-      final deadlineStr = selectedType == 'WORK_ON_HOLIDAY'
-          ? DateFormat('yyyy-MM-dd').format(_selectedDay.add(const Duration(days: 60)))
+      final String dbType;
+      if (selectedCategory == 'WORK_DAY') {
+        dbType = compensationMode == 'COMPENSATE' ? 'WORK_ON_HOLIDAY' : 'OT';
+      } else {
+        dbType = selectedCategory;
+      }
+
+      final compDays = isStatutoryDay ? 90 : 30;
+      final deadlineStr = dbType == 'WORK_ON_HOLIDAY'
+          ? DateFormat('yyyy-MM-dd').format(_selectedDay.add(Duration(days: compDays)))
           : null;
 
       await DbHelper.instance.insertLeaveRecord({
-        'helper_id': helperId,
+        'helper_id': helper.id,
         'date': dateStr,
-        'type': selectedType,
-        'is_compensated': selectedType == 'WORK_ON_HOLIDAY' ? 0 : 1,
+        'type': dbType,
+        'is_compensated': dbType == 'WORK_ON_HOLIDAY' ? 0 : 1,
         'deadline_date': deadlineStr,
         'note': noteController.text.trim(),
       });

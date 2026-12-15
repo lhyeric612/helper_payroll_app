@@ -1,11 +1,14 @@
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
 import '../../core/providers/subscription_provider.dart';
 import '../../core/services/backup_service.dart';
+import '../../core/services/family_share_service.dart';
 import '../../core/widgets/pro_badge.dart';
 import '../subscription/paywall_sheet.dart';
 import 'helper_list_screen.dart';
@@ -20,12 +23,14 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _autoBackupEnabled = true;
   String _appVersion = '';
+  FamilyShareInfo _familyInfo = const FamilyShareInfo(isSignedIn: false);
 
   @override
   void initState() {
     super.initState();
     _loadAutoBackupSetting();
     _loadAppVersion();
+    _loadFamilyShareStatus();
   }
 
   Future<void> _loadAutoBackupSetting() async {
@@ -42,6 +47,320 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _appVersion = 'v${info.version} (${info.buildNumber})';
       });
     }
+  }
+
+  Future<void> _loadFamilyShareStatus() async {
+    final info = await FamilyShareService.getStatus();
+    if (mounted) {
+      setState(() => _familyInfo = info);
+    }
+    if (info.hasHousehold) {
+      await FamilyShareService.startRealtimeSync(
+        onRemoteDataUpdated: () {
+          if (!mounted) return;
+          ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+          final currentId = ref.read(helperProfileProvider).id;
+          ref.read(helperProfileProvider.notifier).switchHelper(currentId);
+        },
+      );
+    }
+  }
+
+  Future<void> _showFamilyShareDialog(
+    BuildContext context,
+    String Function(String, String, String) t,
+  ) async {
+    final inviteCodeController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        bool isBusy = false;
+
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Future<void> runAction(Future<void> Function() task, String successMsg) async {
+              setDialogState(() => isBusy = true);
+              try {
+                await task();
+                await _loadFamilyShareStatus();
+                if (!dialogContext.mounted) return;
+                setDialogState(() => isBusy = false);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(backgroundColor: Colors.green, content: Text(successMsg)),
+                );
+              } catch (e) {
+                if (!dialogContext.mounted) return;
+                setDialogState(() => isBusy = false);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(backgroundColor: Colors.red, content: Text('$e')),
+                );
+              }
+            }
+
+            return AlertDialog(
+              title: Text(t('家庭共享管理', '家庭共享管理', 'Family Sharing')),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!_familyInfo.isSignedIn) ...[
+                      Text(
+                        t(
+                          '登入後即可建立家庭邀請碼，或輸入家人分享的 6 位數邀請碼，共同管理外傭假期與出糧紀錄。',
+                          '登录后即可建立家庭邀请码，或输入家人分享的 6 位数邀请码，共同管理外佣假期与发薪记录。',
+                          'Sign in to create a family invite code or join an existing household with a 6-digit code.',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (FamilyShareService.supportsAppleSignIn) ...[
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.black,
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: isBusy
+                                ? null
+                                : () => runAction(
+                                      () async => await FamilyShareService.signInWithApple(),
+                                      t('已使用 Apple 帳號登入', '已使用 Apple 账号登录', 'Signed in with Apple'),
+                                    ),
+                            icon: const Icon(Icons.apple),
+                            label: Text(t('透過 Apple 登入', '通过 Apple 登录', 'Sign in with Apple')),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: isBusy
+                              ? null
+                              : () => runAction(
+                                    () async => await FamilyShareService.signInWithGoogle(),
+                                    t('已使用 Google 帳號登入', '已使用 Google 账号登录', 'Signed in with Google'),
+                                  ),
+                          icon: const Icon(Icons.g_mobiledata, size: 26),
+                          label: Text(t('透過 Google 登入', '通过 Google 登录', 'Sign in with Google')),
+                        ),
+                      ),
+                    ] else if (!_familyInfo.hasHousehold) ...[
+                      Text(
+                        t(
+                          '已登入：${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
+                          '已登录：${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
+                          'Signed in: ${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
+                        ),
+                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: isBusy
+                              ? null
+                              : () => runAction(
+                                    () async => await FamilyShareService
+                                        .createHouseholdAndUploadLocalData(),
+                                    t(
+                                      '已建立家庭共享並上傳現有資料！',
+                                      '已建立家庭共享并上传现有资料！',
+                                      'Household created & data uploaded!',
+                                    ),
+                                  ),
+                          icon: const Icon(Icons.group_add),
+                          label: Text(
+                            t(
+                              '建立新家庭空間（上傳現有資料）',
+                              '建立新家庭空间（上传现有资料）',
+                              'Create Household (Upload Local Data)',
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Divider(),
+                      ),
+                      Text(
+                        t('或輸入家人邀請碼加入：', '或输入家人邀请码加入：', 'Or join with an invite code:'),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: inviteCodeController,
+                              keyboardType: TextInputType.number,
+                              maxLength: 6,
+                              decoration: InputDecoration(
+                                counterText: '',
+                                hintText: '123456',
+                                labelText: t('6 位數邀請碼', '6 位数邀请码', '6-Digit Code'),
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: isBusy
+                                ? null
+                                : () => runAction(
+                                      () async {
+                                        await FamilyShareService.joinHouseholdByCode(
+                                          inviteCodeController.text,
+                                        );
+                                        if (mounted) {
+                                          ref
+                                              .read(leaveDataVersionProvider.notifier)
+                                              .notifyChanged();
+                                          final currentId =
+                                              ref.read(helperProfileProvider).id;
+                                          await ref
+                                              .read(helperProfileProvider.notifier)
+                                              .switchHelper(currentId);
+                                        }
+                                      },
+                                      t(
+                                        '已成功加入家庭共享！',
+                                        '已成功加入家庭共享！',
+                                        'Joined family household!',
+                                      ),
+                                    ),
+                            child: Text(t('加入', '加入', 'Join')),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .primary
+                              .withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              t('家庭邀請碼', '家庭邀请码', 'Family Invite Code'),
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  _familyInfo.inviteCode ?? '------',
+                                  style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 4,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.copy),
+                                  tooltip: t('複製邀請碼', '复制邀请码', 'Copy code'),
+                                  onPressed: () {
+                                    if (_familyInfo.inviteCode != null) {
+                                      Clipboard.setData(
+                                        ClipboardData(text: _familyInfo.inviteCode!),
+                                      );
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            t('已複製邀請碼', '已复制邀请码', 'Invite code copied'),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                            Text(
+                              t(
+                                '目前家庭成員：${_familyInfo.memberCount} 人',
+                                '目前家庭成员：${_familyInfo.memberCount} 人',
+                                'Active members: ${_familyInfo.memberCount}',
+                              ),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: isBusy
+                              ? null
+                              : () => runAction(
+                                    () async => await FamilyShareService.pushAllLocalToCloud(),
+                                    t('已將本地資料同步至家庭雲端', '已将本地资料同步至家庭云端', 'Synced local data to family cloud'),
+                                  ),
+                          icon: const Icon(Icons.sync),
+                          label: Text(t('立即同步本地資料至家庭', '立即同步本地资料至家庭', 'Sync Local Data Now')),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                          onPressed: isBusy
+                              ? null
+                              : () => runAction(
+                                    () async => await FamilyShareService.leaveHousehold(),
+                                    t('已退出家庭共享', '已退出家庭共享', 'Left family household'),
+                                  ),
+                          icon: const Icon(Icons.exit_to_app),
+                          label: Text(t('退出此家庭共享', '退出此家庭共享', 'Leave Household')),
+                        ),
+                      ),
+                    ],
+                    if (isBusy) ...[
+                      const SizedBox(height: 14),
+                      const Center(child: CircularProgressIndicator()),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                if (_familyInfo.isSignedIn)
+                  TextButton(
+                    onPressed: isBusy
+                        ? null
+                        : () => runAction(
+                              () async => await FamilyShareService.signOut(),
+                              t('已登出帳號', '已登出账号', 'Signed out'),
+                            ),
+                    child: Text(
+                      t('登出帳號', '登出账号', 'Sign Out'),
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: isBusy ? null : () => Navigator.of(dialogContext).pop(),
+                  child: Text(t('關閉', '关闭', 'Close')),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    inviteCodeController.dispose();
   }
 
   void _showAboutDialog(
@@ -208,6 +527,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       Colors.pink,
     ];
 
+    final familySubtitle = _familyInfo.hasHousehold
+        ? t(
+            '已開啟共享（邀請碼：${_familyInfo.inviteCode} · ${_familyInfo.memberCount} 人）',
+            '已开启共享（邀请码：${_familyInfo.inviteCode} · ${_familyInfo.memberCount} 人）',
+            'Active (Code: ${_familyInfo.inviteCode} · ${_familyInfo.memberCount} members)',
+          )
+        : t(
+            '登入後可與家人即時共享及共同管理外傭資料',
+            '登录后可与家人实时共享及共同管理外佣资料',
+            'Sign in to share and co-manage helper records with family',
+          );
+
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -249,9 +580,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           'All Pro features unlocked (tap to test Free mode)',
                         )
                       : t(
-                          '解鎖電子簽名、多名僱員、拆帳及結算計算機',
-                          '解锁电子签名、多名雇员、分账及结算计算器',
-                          'Unlock e-sign, multi-helper, split pay & settlement',
+                          '解鎖電子簽名、多名僱員、家庭共享、拆帳及結算計算機',
+                          '解锁电子签名、多名雇员、家庭共享、分账及结算计算器',
+                          'Unlock e-sign, multi-helper, family share & split pay',
                         ),
                 ),
                 trailing: isPro
@@ -275,25 +606,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 1. 管理僱員入口
+            // 1. 管理僱員 & 家庭共享 (PRO)
             Card(
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: settings.themeColor.withValues(alpha: 0.15),
-                  child: Icon(Icons.people_alt_outlined, color: settings.themeColor),
-                ),
-                title: Text(
-                  strings.manageHelper,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Text(strings.manageHelperSub),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const HelperListScreen()),
-                  );
-                },
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: settings.themeColor.withValues(alpha: 0.15),
+                      child: Icon(Icons.people_alt_outlined, color: settings.themeColor),
+                    ),
+                    title: Text(
+                      strings.manageHelper,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(strings.manageHelperSub),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const HelperListScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: settings.themeColor.withValues(alpha: 0.15),
+                      child: Icon(Icons.family_restroom, color: settings.themeColor),
+                    ),
+                    title: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            t('家庭共享', '家庭共享', 'Family Sharing'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (!isPro) ...[
+                          const SizedBox(width: 8),
+                          const ProBadge(),
+                        ],
+                      ],
+                    ),
+                    subtitle: Text(familySubtitle),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      if (!isPro) {
+                        showPaywallSheet(context);
+                        return;
+                      }
+                      _showFamilyShareDialog(context, t);
+                    },
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),

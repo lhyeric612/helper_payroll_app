@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import 'features/calendar/calendar_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/payroll/payroll_screen.dart';
 import 'features/settings/settings_screen.dart';
+// 執行 flutterfire configure 後請取消註解以下一行：
+// import 'firebase_options.dart';
 
 /// 用於喺 iPhone Duo 右側懸浮 Refresh 掣觸發頁面重新整理
 final refreshTriggerProvider = StateProvider<int>((ref) => 0);
@@ -23,6 +26,13 @@ final addLeaveTriggerProvider = StateProvider<int>((ref) => 0);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp(
+      // options: DefaultFirebaseOptions.currentPlatform,
+    );
+  } catch (_) {
+    // 尚未配置 Firebase options 時維持單機離線模式運作
+  }
   await NotificationService.instance.init();
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     await MobileAds.instance.initialize();
