@@ -80,22 +80,13 @@ class MainScaffold extends ConsumerStatefulWidget {
 class _MainScaffoldState extends ConsumerState<MainScaffold> {
   int _currentIndex = 0;
   bool _isIphoneDuo = false;
-  bool _isTabExpanded = true;
+
+  bool get _isLiquidGlass => !kIsWeb && Platform.isIOS;
 
   @override
   void initState() {
     super.initState();
     _checkDevice();
-  }
-
-  void _onTabSelected(int index) {
-    if (_currentIndex != index) {
-      HapticFeedback.selectionClick();
-    }
-    setState(() {
-      _currentIndex = index;
-      _isTabExpanded = true;
-    });
   }
 
   Future<void> _checkDevice() async {
@@ -112,6 +103,15 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         }
       } catch (_) {}
     }
+  }
+
+  void _onTabSelected(int index) {
+    if (_currentIndex != index) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() {
+      _currentIndex = index;
+    });
   }
 
   @override
@@ -143,8 +143,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       (Icons.settings_outlined, Icons.settings, strings.navSettings),
     ];
 
-    final double itemHeight = _isTabExpanded ? 52.0 : 44.0;
-    final double itemWidth = _isTabExpanded ? 60.0 : 44.0;
+    const double itemHeight = 52.0;
+    const double itemWidth = 60.0;
 
     return Scaffold(
       body: Stack(
@@ -152,29 +152,117 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
           Column(
             children: [
               Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: (notification) {
-                    if (_isIphoneDuo &&
-                        notification is ScrollUpdateNotification &&
-                        notification.metrics.axis == Axis.vertical) {
-                      final delta = notification.scrollDelta ?? 0;
-                      if (delta > 6 && _isTabExpanded) {
-                        setState(() => _isTabExpanded = false);
-                      } else if (delta < -6 && !_isTabExpanded) {
-                        setState(() => _isTabExpanded = true);
-                      }
-                    }
-                    return false;
-                  },
-                  child: IndexedStack(
-                    index: _currentIndex,
-                    children: pages,
-                  ),
+                child: IndexedStack(
+                  index: _currentIndex,
+                  children: pages,
                 ),
               ),
-              AdBannerWidget(
-                rightPadding: _isIphoneDuo ? 76 : 0,
+              SafeArea(
+                top: false,
+                bottom: _isIphoneDuo || !_isLiquidGlass,
+                child: AdBannerWidget(
+                  rightPadding: _isIphoneDuo ? 68 : 0,
+                ),
               ),
+              if (_isLiquidGlass && !_isIphoneDuo)
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final tabWidth =
+                            (constraints.maxWidth - 16) / navItems.length;
+                        return LiquidGlassContainer(
+                          config: const LiquidGlassConfig(
+                            effect: CNGlassEffect.regular,
+                            shape: CNGlassEffectShape.capsule,
+                            interactive: true,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 6,
+                              horizontal: 8,
+                            ),
+                            child: SizedBox(
+                              height: 50,
+                              child: Stack(
+                                children: [
+                                  AnimatedPositioned(
+                                    duration: const Duration(milliseconds: 260),
+                                    curve: Curves.easeOutBack,
+                                    left: _currentIndex * tabWidth,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: tabWidth,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: (isDark ? Colors.white : themeColor)
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(25),
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    children:
+                                        List.generate(navItems.length, (index) {
+                                      final item = navItems[index];
+                                      final isSelected = _currentIndex == index;
+                                      final color = isSelected
+                                          ? (isDark ? Colors.white : themeColor)
+                                          : (isDark
+                                              ? Colors.white70
+                                              : Colors.black54);
+
+                                      return Expanded(
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => _onTabSelected(index),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              AnimatedScale(
+                                                scale: isSelected ? 1.12 : 1.0,
+                                                duration: const Duration(
+                                                    milliseconds: 200),
+                                                curve: Curves.easeOutBack,
+                                                child: Icon(
+                                                  isSelected
+                                                      ? item.$2
+                                                      : item.$1,
+                                                  color: color,
+                                                  size: 22,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                item.$3,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: isSelected
+                                                      ? FontWeight.bold
+                                                      : FontWeight.normal,
+                                                  color: color,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
             ],
           ),
           if (_isIphoneDuo)
@@ -233,7 +321,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  // WhatsApp / Spotify 風格：流體滑動膠囊 + 跟隨捲動自動收合
+                  // iPhone Duo 專用：右側固定展開垂直 Liquid Glass Tab Bar 膠囊
                   LiquidGlassContainer(
                     config: const LiquidGlassConfig(
                       effect: CNGlassEffect.regular,
@@ -245,9 +333,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                         vertical: 8,
                         horizontal: 6,
                       ),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
+                      child: SizedBox(
                         width: itemWidth,
                         height: itemHeight * navItems.length,
                         child: Stack(
@@ -288,7 +374,8 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                                       children: [
                                         AnimatedScale(
                                           scale: isSelected ? 1.12 : 1.0,
-                                          duration: const Duration(milliseconds: 200),
+                                          duration:
+                                              const Duration(milliseconds: 200),
                                           curve: Curves.easeOutBack,
                                           child: Icon(
                                             isSelected ? item.$2 : item.$1,
@@ -296,26 +383,22 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                                             size: 22,
                                           ),
                                         ),
-                                        AnimatedSize(
-                                          duration: const Duration(milliseconds: 200),
-                                          curve: Curves.easeOutCubic,
-                                          child: _isTabExpanded
-                                              ? Padding(
-                                                  padding: const EdgeInsets.only(top: 2),
-                                                  child: Text(
-                                                    item.$3,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 10,
-                                                      fontWeight: isSelected
-                                                          ? FontWeight.bold
-                                                          : FontWeight.normal,
-                                                      color: color,
-                                                    ),
-                                                  ),
-                                                )
-                                              : const SizedBox.shrink(),
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 2),
+                                          child: Text(
+                                            item.$3,
+                                            maxLines: 1,
+                                            overflow:
+                                                TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: isSelected
+                                                  ? FontWeight.bold
+                                                  : FontWeight.normal,
+                                              color: color,
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -333,7 +416,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
             ),
         ],
       ),
-      bottomNavigationBar: _isIphoneDuo
+      bottomNavigationBar: _isLiquidGlass
           ? null
           : NavigationBar(
               selectedIndex: _currentIndex,

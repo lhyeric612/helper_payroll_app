@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,11 +58,13 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
   final ScreenshotController _screenshotController = ScreenshotController();
   List<List<Offset>> _signatureStrokes = [];
   late bool _isSaved;
+  bool _isIphoneDuo = false;
 
   @override
   void initState() {
     super.initState();
     _isSaved = widget.isSavedRecord;
+    _checkDevice();
 
     if (widget.signatureData != null && widget.signatureData!.isNotEmpty) {
       try {
@@ -73,6 +77,22 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
                     ))
                 .toList())
             .toList();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _checkDevice() async {
+    if (!kIsWeb && Platform.isIOS) {
+      try {
+        final deviceInfo = DeviceInfoPlugin();
+        final iosInfo = await deviceInfo.iosInfo;
+        final name = iosInfo.name.toLowerCase();
+        final modelName = iosInfo.modelName.toLowerCase();
+        if (name.contains('duo') || modelName.contains('duo')) {
+          if (mounted) {
+            setState(() => _isIphoneDuo = true);
+          }
+        }
       } catch (_) {}
     }
   }
@@ -225,192 +245,282 @@ class _PayslipPreviewScreenState extends ConsumerState<PayslipPreviewScreen> {
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
     final canSave = !isPro || _hasSigned;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      appBar: AppBar(title: Text(strings.payslipPreviewTitle)),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          children: [
-            Screenshot(
-              controller: _screenshotController,
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade300),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Text(
-                        strings.officialPayslip,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
+      appBar: AppBar(
+        automaticallyImplyLeading: !_isIphoneDuo,
+        title: Text(strings.payslipPreviewTitle),
+      ),
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                children: [
+                  Screenshot(
+                    controller: _screenshotController,
+                    child: Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
                       ),
-                    ),
-                    const Divider(height: 24),
-                    _buildInfoRow(strings.employeeNameLabel, widget.helperName),
-                    _buildInfoRow(strings.payMonthLabel, widget.payMonth),
-                    if (widget.paymentMethod != null && widget.paymentMethod!.isNotEmpty)
-                      _buildInfoRow(strings.paymentMethodLabel, widget.paymentMethod!),
-                    const Divider(height: 24),
-                    _buildAmountRow(strings.basicSalary, widget.baseSalary),
-                    if (widget.foodAllowance > 0)
-                      _buildAmountRow(strings.foodAllowance, widget.foodAllowance),
-                    if (widget.overtimePay > 0)
-                      _buildAmountRow(strings.overtimePayLabel, widget.overtimePay),
-                    if (widget.bonus > 0)
-                      _buildAmountRow(strings.bonusItemLabel, widget.bonus),
-                    if (widget.unpaidLeaveDeduction > 0)
-                      _buildAmountRow(strings.unpaidLeaveItemLabel, -widget.unpaidLeaveDeduction),
-                    if (widget.deduction > 0)
-                      _buildAmountRow(strings.deductionItemLabel, -widget.deduction),
-                    const Divider(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          strings.netPayLabel,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        Text(
-                          'HK\$ ${netPay.toStringAsFixed(1)}',
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.teal,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    InkWell(
-                      onTap: _isSaved
-                          ? null
-                          : () {
-                              if (!isPro) {
-                                showPaywallSheet(context);
-                                return;
-                              }
-                              _openSignaturePad(strings);
-                            },
-                      borderRadius: BorderRadius.circular(8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            strings.employeeSignatureLabel,
-                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          Center(
+                            child: Text(
+                              strings.officialPayslip,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
                           ),
-                          Expanded(
-                            child: Container(
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(color: Colors.grey, width: 1),
+                          const Divider(height: 24),
+                          _buildInfoRow(strings.employeeNameLabel, widget.helperName),
+                          _buildInfoRow(strings.payMonthLabel, widget.payMonth),
+                          if (widget.paymentMethod != null && widget.paymentMethod!.isNotEmpty)
+                            _buildInfoRow(strings.paymentMethodLabel, widget.paymentMethod!),
+                          const Divider(height: 24),
+                          _buildAmountRow(strings.basicSalary, widget.baseSalary),
+                          if (widget.foodAllowance > 0)
+                            _buildAmountRow(strings.foodAllowance, widget.foodAllowance),
+                          if (widget.overtimePay > 0)
+                            _buildAmountRow(strings.overtimePayLabel, widget.overtimePay),
+                          if (widget.bonus > 0)
+                            _buildAmountRow(strings.bonusItemLabel, widget.bonus),
+                          if (widget.unpaidLeaveDeduction > 0)
+                            _buildAmountRow(strings.unpaidLeaveItemLabel, -widget.unpaidLeaveDeduction),
+                          if (widget.deduction > 0)
+                            _buildAmountRow(strings.deductionItemLabel, -widget.deduction),
+                          const Divider(height: 24),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                strings.netPayLabel,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.black87,
                                 ),
                               ),
-                              child: _signatureStrokes.isEmpty
-                                  ? Align(
-                                      alignment: Alignment.bottomCenter,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(bottom: 4),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              _isSaved ? strings.notSigned : strings.tapToSign,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.black26,
-                                              ),
-                                            ),
-                                            if (!_isSaved && !isPro) ...[
-                                              const SizedBox(width: 6),
-                                              const ProBadge(fontSize: 9),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    )
-                                  : FittedBox(
-                                      fit: BoxFit.contain,
-                                      child: SizedBox(
-                                        width: 300,
-                                        height: 150,
-                                        child: CustomPaint(
-                                          painter: _SignaturePainter(
-                                            strokes: _signatureStrokes,
-                                          ),
-                                        ),
+                              Text(
+                                'HK\$ ${netPay.toStringAsFixed(1)}',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.teal,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 20),
+                          InkWell(
+                            onTap: _isSaved
+                                ? null
+                                : () {
+                                    if (!isPro) {
+                                      showPaywallSheet(context);
+                                      return;
+                                    }
+                                    _openSignaturePad(strings);
+                                  },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  strings.employeeSignatureLabel,
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                                Expanded(
+                                  child: Container(
+                                    height: 44,
+                                    decoration: const BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(color: Colors.grey, width: 1),
                                       ),
                                     ),
+                                    child: _signatureStrokes.isEmpty
+                                        ? Align(
+                                            alignment: Alignment.bottomCenter,
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(bottom: 4),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    _isSaved ? strings.notSigned : strings.tapToSign,
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      color: Colors.black26,
+                                                    ),
+                                                  ),
+                                                  if (!_isSaved && !isPro) ...[
+                                                    const SizedBox(width: 6),
+                                                    const ProBadge(fontSize: 9),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          )
+                                        : FittedBox(
+                                            fit: BoxFit.contain,
+                                            child: SizedBox(
+                                              width: 300,
+                                              height: 150,
+                                              child: CustomPaint(
+                                                painter: _SignaturePainter(
+                                                  strokes: _signatureStrokes,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
+                  ),
+                  const Spacer(),
+                  if (!_isSaved) ...[
+                    if (isPro && !_hasSigned)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          strings.signRequiredHint,
+                          style: const TextStyle(fontSize: 12, color: Colors.orange),
+                        ),
+                      ),
+                    if (!_isIphoneDuo)
+                      SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: FilledButton.icon(
+                          onPressed: canSave ? () => _savePayrollRecord(strings) : null,
+                          icon: const Icon(Icons.save_alt),
+                          label: Text(strings.savePayrollBtn),
+                        ),
+                      ),
+                  ] else if (!_isIphoneDuo) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          if (!isPro) {
+                            showPaywallSheet(context);
+                            return;
+                          }
+                          _sharePayslip();
+                        },
+                        icon: const Icon(Icons.share),
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(strings.sharePayslipBtn),
+                            if (!isPro) ...[
+                              const SizedBox(width: 8),
+                              const ProBadge(),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
-            const Spacer(),
-            if (!_isSaved) ...[
-              if (isPro && !_hasSigned)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    strings.signRequiredHint,
-                    style: const TextStyle(fontSize: 12, color: Colors.orange),
+          ),
+          if (_isIphoneDuo)
+            Positioned(
+              right: 8,
+              bottom: 256,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: LiquidGlassContainer(
+                      config: const LiquidGlassConfig(
+                        effect: CNGlassEffect.regular,
+                        shape: CNGlassEffectShape.circle,
+                        interactive: true,
+                      ),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          color: isDark ? Colors.white : Colors.black87,
+                          size: 22,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: FilledButton.icon(
-                  onPressed: canSave ? () => _savePayrollRecord(strings) : null,
-                  icon: const Icon(Icons.save_alt),
-                  label: Text(strings.savePayrollBtn),
-                ),
+                  const SizedBox(height: 12),
+                  if (!_isSaved)
+                    GestureDetector(
+                      onTap: canSave ? () => _savePayrollRecord(strings) : null,
+                      child: Opacity(
+                        opacity: canSave ? 1.0 : 0.4,
+                        child: LiquidGlassContainer(
+                          config: const LiquidGlassConfig(
+                            effect: CNGlassEffect.regular,
+                            shape: CNGlassEffectShape.circle,
+                            interactive: true,
+                          ),
+                          child: SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: Icon(
+                              Icons.save_alt_rounded,
+                              color: isDark ? Colors.white : Colors.black87,
+                              size: 24,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    GestureDetector(
+                      onTap: () {
+                        if (!isPro) {
+                          showPaywallSheet(context);
+                          return;
+                        }
+                        _sharePayslip();
+                      },
+                      child: LiquidGlassContainer(
+                        config: const LiquidGlassConfig(
+                          effect: CNGlassEffect.regular,
+                          shape: CNGlassEffectShape.circle,
+                          interactive: true,
+                        ),
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Icon(
+                            Icons.share_rounded,
+                            color: isDark ? Colors.white : Colors.black87,
+                            size: 24,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-            ] else ...[
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: FilledButton.icon(
-                  onPressed: () {
-                    if (!isPro) {
-                      showPaywallSheet(context);
-                      return;
-                    }
-                    _sharePayslip();
-                  },
-                  icon: const Icon(Icons.share),
-                  label: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(strings.sharePayslipBtn),
-                      if (!isPro) ...[
-                        const SizedBox(width: 8),
-                        const ProBadge(),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
