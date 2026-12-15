@@ -21,7 +21,7 @@ class DbHelper {
 
     return await openDatabase(
       path,
-      version: 10,
+      version: 11,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -79,6 +79,23 @@ class DbHelper {
         payment_method TEXT DEFAULT 'FPS'
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE contract_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        helper_id INTEGER NOT NULL,
+        renewal_number INTEGER DEFAULT 0,
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        salary_type TEXT DEFAULT 'monthly',
+        monthly_salary REAL NOT NULL,
+        daily_rate REAL NOT NULL,
+        hourly_rate REAL DEFAULT 0,
+        food_allowance REAL NOT NULL,
+        annual_leave_days INTEGER DEFAULT 7,
+        archived_at TEXT NOT NULL
+      )
+    ''');
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -117,6 +134,24 @@ class DbHelper {
         // Ignore if hourly_rate already exists from v2 upgrade
       }
     }
+    if (oldVersion < 11) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS contract_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          helper_id INTEGER NOT NULL,
+          renewal_number INTEGER DEFAULT 0,
+          start_date TEXT NOT NULL,
+          end_date TEXT NOT NULL,
+          salary_type TEXT DEFAULT 'monthly',
+          monthly_salary REAL NOT NULL,
+          daily_rate REAL NOT NULL,
+          hourly_rate REAL DEFAULT 0,
+          food_allowance REAL NOT NULL,
+          annual_leave_days INTEGER DEFAULT 7,
+          archived_at TEXT NOT NULL
+        )
+      ''');
+    }
   }
 
   Future<int> insertHelper(Map<String, dynamic> row) async {
@@ -143,7 +178,28 @@ class DbHelper {
 
   Future<int> deleteHelper(int id) async {
     final db = await instance.database;
+    await db.delete('contract_history', where: 'helper_id = ?', whereArgs: [id]);
     return await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> insertContractHistory(Map<String, dynamic> row) async {
+    final db = await instance.database;
+    return await db.insert('contract_history', row);
+  }
+
+  Future<List<Map<String, dynamic>>> getContractHistory(int helperId) async {
+    final db = await instance.database;
+    return await db.query(
+      'contract_history',
+      where: 'helper_id = ?',
+      whereArgs: [helperId],
+      orderBy: 'id DESC',
+    );
+  }
+
+  Future<int> deleteContractHistory(int id) async {
+    final db = await instance.database;
+    return await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<int> insertLeaveRecord(Map<String, dynamic> row) async {

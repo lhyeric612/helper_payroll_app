@@ -36,6 +36,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   bool _isLoading = true;
   bool _isIphoneDuo = false;
   SalaryType _salaryType = SalaryType.monthly;
+  List<Map<String, dynamic>> _contractHistory = [];
 
   late final TextEditingController _fullNameController;
   late final TextEditingController _nameController;
@@ -85,6 +86,14 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
           }
         }
       } catch (_) {}
+    }
+  }
+
+  Future<void> _loadContractHistory() async {
+    if (_editingHelperId == null) return;
+    final list = await DbHelper.instance.getContractHistory(_editingHelperId!);
+    if (mounted) {
+      setState(() => _contractHistory = list);
     }
   }
 
@@ -140,6 +149,8 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
       _contractDate.month,
       _contractDate.day,
     );
+
+    await _loadContractHistory();
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -210,34 +221,228 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   }
 
   Future<void> _renewContract(AppStrings strings) async {
+    String t(String zhHant, String zhHans, String en) => switch (strings.lang) {
+          AppLanguage.zhHant => zhHant,
+          AppLanguage.zhHans => zhHans,
+          AppLanguage.en => en,
+        };
+
     final newContractDate = _visaExpiry;
     final newVisaExpiry = DateTime(
       newContractDate.year + 2,
       newContractDate.month,
       newContractDate.day,
     );
+    final nextYearsOfService = ((_renewalCount + 1) * 2) + 1;
+    final suggestedAnnualLeave = _calculateAnnualLeave(nextYearsOfService);
 
-    setState(() {
-      _renewalCount += 1;
-      _contractDate = newContractDate;
-      _visaExpiry = newVisaExpiry;
-      _lastWorkDate = newVisaExpiry;
-      _annualLeaveController.text = _calculateAnnualLeave(_yearsOfService).toString();
-    });
+    SalaryType dialogSalaryType = _salaryType;
+    final dialogSalaryCtrl = TextEditingController(text: _salaryController.text);
+    final dialogDailyCtrl = TextEditingController(text: _dailyRateController.text);
+    final dialogHourlyCtrl = TextEditingController(text: _hourlyRateController.text);
+    final dialogFoodCtrl = TextEditingController(text: _foodController.text);
+    final dialogLeaveCtrl = TextEditingController(text: suggestedAnnualLeave.toString());
 
-    await _autoSaveProfile();
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.lang == AppLanguage.en
-                ? 'Renewed (Year $_yearsOfService)! New expiry: ${DateFormat('yyyy-MM-dd').format(newVisaExpiry)}'
-                : '已自動續約（進入第 $_yearsOfService 年）！新合約期至 ${DateFormat('yyyy-MM-dd').format(newVisaExpiry)}',
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(t('合約續約及薪金調整', '合约续约及薪金调整', 'Contract Renewal & Pay Adjustment')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t(
+                          '新合約期：${DateFormat('yyyy-MM-dd').format(newContractDate)} 至 ${DateFormat('yyyy-MM-dd').format(newVisaExpiry)}',
+                          '新合约期：${DateFormat('yyyy-MM-dd').format(newContractDate)} 至 ${DateFormat('yyyy-MM-dd').format(newVisaExpiry)}',
+                          'New Term: ${DateFormat('yyyy-MM-dd').format(newContractDate)} to ${DateFormat('yyyy-MM-dd').format(newVisaExpiry)}',
+                        ),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        t(
+                          '續約前之舊薪金及膳食津貼將自動保存至歷史紀錄。',
+                          '续约前之旧薪金及膳食津贴将自动保存至历史记录。',
+                          'Previous salary and food allowance will be archived automatically.',
+                        ),
+                        style: const TextStyle(fontSize: 11, color: Colors.black54),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<SalaryType>(
+                    segments: [
+                      ButtonSegment<SalaryType>(
+                        value: SalaryType.monthly,
+                        label: Text(t('月薪制', '月薪制', 'Monthly')),
+                      ),
+                      ButtonSegment<SalaryType>(
+                        value: SalaryType.hourly,
+                        label: Text(t('時薪制', '时薪制', 'Hourly')),
+                      ),
+                    ],
+                    selected: {dialogSalaryType},
+                    onSelectionChanged: (sel) {
+                      setDialogState(() => dialogSalaryType = sel.first);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (dialogSalaryType == SalaryType.monthly) ...[
+                  TextField(
+                    controller: dialogSalaryCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (val) {
+                      final s = double.tryParse(val);
+                      if (s != null && s >= 0) {
+                        dialogDailyCtrl.text = (s / 30).toStringAsFixed(1);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: strings.monthlySalaryLabel,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: dialogDailyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: strings.dailyRateLabel,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ] else
+                  TextField(
+                    controller: dialogHourlyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: t('時薪 (HK\$)', '时薪 (HK\$)', 'Hourly Rate (HK\$)'),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: dialogFoodCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: strings.foodAllowanceInputLabel,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: dialogLeaveCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: strings.annualLeaveSettingLabel,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.cancelBtn),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('確認續約', '确认续约', 'Confirm Renewal')),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+
+    if (confirmed == true) {
+      // 1. 先將續約前嘅舊合約資料存入 contract_history
+      if (_editingHelperId != null) {
+        final oldSalary = double.tryParse(_salaryController.text) ?? 4990;
+        final oldDaily = double.tryParse(_dailyRateController.text) ?? (oldSalary / 30);
+        final oldHourly = double.tryParse(_hourlyRateController.text) ?? 0;
+        final oldFood = double.tryParse(_foodController.text) ?? 1236;
+        final oldLeave = int.tryParse(_annualLeaveController.text) ?? 7;
+
+        await DbHelper.instance.insertContractHistory({
+          'helper_id': _editingHelperId!,
+          'renewal_number': _renewalCount,
+          'start_date': DateFormat('yyyy-MM-dd').format(_contractDate),
+          'end_date': DateFormat('yyyy-MM-dd').format(_visaExpiry),
+          'salary_type': _salaryType.name,
+          'monthly_salary': oldSalary,
+          'daily_rate': oldDaily,
+          'hourly_rate': oldHourly,
+          'food_allowance': oldFood,
+          'annual_leave_days': oldLeave,
+          'archived_at': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        });
+      }
+
+      // 2. 套用新合約日期及調整後嘅薪金津貼
+      final newSalary = double.tryParse(dialogSalaryCtrl.text) ?? 4990;
+      final newDaily = double.tryParse(dialogDailyCtrl.text) ?? (newSalary / 30);
+      final newHourly = double.tryParse(dialogHourlyCtrl.text) ?? 0;
+      final newFood = double.tryParse(dialogFoodCtrl.text) ?? 1236;
+      final newLeave = int.tryParse(dialogLeaveCtrl.text) ?? suggestedAnnualLeave;
+
+      setState(() {
+        _renewalCount += 1;
+        _contractDate = newContractDate;
+        _visaExpiry = newVisaExpiry;
+        _lastWorkDate = newVisaExpiry;
+        _salaryType = dialogSalaryType;
+        _salaryController.text = newSalary.toStringAsFixed(0);
+        _dailyRateController.text = newDaily.toStringAsFixed(1);
+        _hourlyRateController.text =
+            newHourly % 1 == 0 ? newHourly.toStringAsFixed(0) : newHourly.toStringAsFixed(1);
+        _foodController.text = newFood.toStringAsFixed(0);
+        _annualLeaveController.text = newLeave.toString();
+      });
+
+      await _autoSaveProfile();
+      await _loadContractHistory();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.lang == AppLanguage.en
+                  ? 'Renewed (Year $_yearsOfService)! Previous contract archived.'
+                  : '已完成續約（進入第 $_yearsOfService 年），舊合約資料已保存！',
+            ),
+          ),
+        );
+      }
     }
+
+    dialogSalaryCtrl.dispose();
+    dialogDailyCtrl.dispose();
+    dialogHourlyCtrl.dispose();
+    dialogFoodCtrl.dispose();
+    dialogLeaveCtrl.dispose();
+  }
+
+  Future<void> _deleteHistoryItem(int id) async {
+    await DbHelper.instance.deleteContractHistory(id);
+    await _loadContractHistory();
   }
 
   Future<void> _saveNewHelper(AppStrings strings) async {
@@ -602,7 +807,10 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
                                 children: [
                                   Text(
                                     strings.yearsOfServiceLabel,
-                                    style: const TextStyle(fontSize: 13, color: Colors.black54),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: isDark ? Colors.white60 : Colors.black54,
+                                    ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
@@ -626,6 +834,70 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
                     ),
                   ),
                 ),
+
+                // 過往合約紀錄（續約前保存之薪金及津貼）
+                if (!widget.isCreatingNew && _contractHistory.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Text(
+                    t('過往合約紀錄', '过往合约记录', 'Previous Contract History'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  ..._contractHistory.map((item) {
+                    final sType = (item['salary_type'] as String?) ?? 'monthly';
+                    final mSalary = (item['monthly_salary'] as num).toDouble();
+                    final dRate = (item['daily_rate'] as num).toDouble();
+                    final hRate = (item['hourly_rate'] as num?)?.toDouble() ?? 0.0;
+                    final fAllow = (item['food_allowance'] as num).toDouble();
+                    final aLeave = (item['annual_leave_days'] as int?) ?? 7;
+                    final startStr = item['start_date'] as String;
+                    final endStr = item['end_date'] as String;
+                    final renewalNum = (item['renewal_number'] as int?) ?? 0;
+
+                    final termLabel = renewalNum == 0
+                        ? t('首份合約', '首份合约', 'Initial Contract')
+                        : t('第 $renewalNum 次續約', '第 $renewalNum 次续约', 'Renewal #$renewalNum');
+
+                    final salaryText = sType == 'hourly'
+                        ? t('時薪 HK\$ ${hRate.toStringAsFixed(1)}', '时薪 HK\$ ${hRate.toStringAsFixed(1)}', 'Hourly HK\$ ${hRate.toStringAsFixed(1)}')
+                        : t(
+                            '月薪 HK\$ ${mSalary.toStringAsFixed(0)}（日薪 HK\$ ${dRate.toStringAsFixed(1)}）',
+                            '月薪 HK\$ ${mSalary.toStringAsFixed(0)}（日薪 HK\$ ${dRate.toStringAsFixed(1)}）',
+                            'Monthly HK\$ ${mSalary.toStringAsFixed(0)} (Daily HK\$ ${dRate.toStringAsFixed(1)})',
+                          );
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor:
+                              Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                          child: Icon(
+                            Icons.history_edu,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                        title: Text(
+                          '$termLabel ($startStr ~ $endStr)',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                        subtitle: Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '$salaryText\n${t('膳食津貼', '膳食津贴', 'Food Allowance')}: HK\$ ${fAllow.toStringAsFixed(0)} · ${t('年假', '年假', 'Annual Leave')}: $aLeave ${t('日', '日', 'days')}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        isThreeLine: true,
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                          onPressed: () => _deleteHistoryItem(item['id'] as int),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+
                 const SizedBox(height: 16),
 
                 if (widget.isCreatingNew && !_isIphoneDuo)
