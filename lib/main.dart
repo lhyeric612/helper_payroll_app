@@ -8,15 +8,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'core/database/db_helper.dart';
 import 'core/providers/settings_provider.dart';
 import 'core/services/notification_service.dart';
 import 'core/widgets/ad_banner_widget.dart';
 import 'features/calendar/calendar_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/payroll/payroll_screen.dart';
 import 'features/settings/settings_screen.dart';
-// 執行 flutterfire configure 後請取消註解以下一行：
-// import 'firebase_options.dart';
+import 'firebase_options.dart';
 
 /// 用於喺 iPhone Duo 右側懸浮 Refresh 掣觸發頁面重新整理
 final refreshTriggerProvider = StateProvider<int>((ref) => 0);
@@ -28,20 +29,34 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await Firebase.initializeApp(
-      // options: DefaultFirebaseOptions.currentPlatform,
+      options: DefaultFirebaseOptions.currentPlatform,
     );
   } catch (_) {
-    // 尚未配置 Firebase options 時維持單機離線模式運作
+    // Firebase 初始化失敗時維持單機離線模式運作
   }
   await NotificationService.instance.init();
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     await MobileAds.instance.initialize();
   }
-  runApp(const ProviderScope(child: HelperPayrollApp()));
+
+  // 檢查資料庫是否已有僱員：首次安裝無任何僱員時先進入新手導覽與建立首位僱員
+  final existingHelpers = await DbHelper.instance.getHelpers();
+  final showOnboarding = existingHelpers.isEmpty;
+
+  runApp(
+    ProviderScope(
+      child: HelperPayrollApp(showOnboarding: showOnboarding),
+    ),
+  );
 }
 
 class HelperPayrollApp extends ConsumerWidget {
-  const HelperPayrollApp({super.key});
+  final bool showOnboarding;
+
+  const HelperPayrollApp({
+    super.key,
+    this.showOnboarding = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -75,7 +90,7 @@ class HelperPayrollApp extends ConsumerWidget {
           child: child!,
         );
       },
-      home: const MainScaffold(),
+      home: showOnboarding ? const OnboardingScreen() : const MainScaffold(),
     );
   }
 }
@@ -108,7 +123,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         final modelName = iosInfo.modelName.toLowerCase();
         final machine = iosInfo.utsname.machine.toLowerCase();
 
-        // 移除 iphone19, 誤判（iPhone 18 Pro Max 為 iPhone19,x 直身機）
         if (name.contains('duo') ||
             modelName.contains('duo') ||
             machine.contains('duo')) {

@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
 import '../../core/providers/subscription_provider.dart';
 import '../../core/services/backup_service.dart';
 import '../../core/services/family_share_service.dart';
 import '../../core/widgets/pro_badge.dart';
+import '../../main.dart';
 import '../subscription/paywall_sheet.dart';
 import 'helper_list_screen.dart';
 
@@ -49,6 +51,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  /// 雲端還原或家庭共享同步後，統一刷新所有僱員列表與三個主分頁 UI
+  Future<void> _refreshAllDataAfterSync() async {
+    await ref.read(helperListProvider.notifier).refresh();
+    final helpers = ref.read(helperListProvider);
+    final currentId = ref.read(helperProfileProvider).id;
+
+    if (helpers.isNotEmpty) {
+      final exists = helpers.any((h) => h.id == currentId);
+      final targetId = exists ? currentId : helpers.first.id;
+      await ref.read(helperProfileProvider.notifier).switchHelper(targetId);
+    } else {
+      final first = await DbHelper.instance.getFirstHelper();
+      if (first != null) {
+        await ref
+            .read(helperProfileProvider.notifier)
+            .switchHelper(first['id'] as int);
+      }
+    }
+
+    ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+    ref.read(refreshTriggerProvider.notifier).state++;
+  }
+
   Future<void> _loadFamilyShareStatus() async {
     final info = await FamilyShareService.getStatus();
     if (mounted) {
@@ -56,11 +81,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
     if (info.hasHousehold) {
       await FamilyShareService.startRealtimeSync(
-        onRemoteDataUpdated: () {
+        onRemoteDataUpdated: () async {
           if (!mounted) return;
-          ref.read(leaveDataVersionProvider.notifier).notifyChanged();
-          final currentId = ref.read(helperProfileProvider).id;
-          ref.read(helperProfileProvider.notifier).switchHelper(currentId);
+          await _refreshAllDataAfterSync();
         },
       );
     }
@@ -217,14 +240,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           inviteCodeController.text,
                                         );
                                         if (mounted) {
-                                          ref
-                                              .read(leaveDataVersionProvider.notifier)
-                                              .notifyChanged();
-                                          final currentId =
-                                              ref.read(helperProfileProvider).id;
-                                          await ref
-                                              .read(helperProfileProvider.notifier)
-                                              .switchHelper(currentId);
+                                          await _refreshAllDataAfterSync();
                                         }
                                       },
                                       t(
@@ -422,6 +438,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 final ok = isBackup
                     ? await BackupService.exportBackup()
                     : await BackupService.restoreBackup();
+
+                if (ok && !isBackup && mounted) {
+                  await _refreshAllDataAfterSync();
+                }
 
                 if (!dialogContext.mounted) return;
                 Navigator.of(dialogContext).pop();

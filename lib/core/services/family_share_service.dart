@@ -41,6 +41,7 @@ class FamilyShareService {
   static const _prefInviteCode = 'family_invite_code';
 
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _helpersSub;
+  static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _historiesSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _leavesSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _payrollsSub;
 
@@ -397,6 +398,27 @@ class FamilyShareService {
       onRemoteDataUpdated();
     });
 
+    _historiesSub =
+        baseRef.collection('contract_history').snapshots().listen((snap) async {
+      if (snap.metadata.hasPendingWrites) return;
+      final db = await DbHelper.instance.database;
+      for (final change in snap.docChanges) {
+        if (change.type == DocumentChangeType.removed) {
+          final id = int.tryParse(change.doc.id);
+          if (id != null) {
+            await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
+          }
+        } else if (change.doc.data() != null) {
+          await db.insert(
+            'contract_history',
+            change.doc.data()!,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+      onRemoteDataUpdated();
+    });
+
     _leavesSub =
         baseRef.collection('leave_records').snapshots().listen((snap) async {
       if (snap.metadata.hasPendingWrites) return;
@@ -442,9 +464,11 @@ class FamilyShareService {
 
   static Future<void> stopRealtimeSync() async {
     await _helpersSub?.cancel();
+    await _historiesSub?.cancel();
     await _leavesSub?.cancel();
     await _payrollsSub?.cancel();
     _helpersSub = null;
+    _historiesSub = null;
     _leavesSub = null;
     _payrollsSub = null;
   }
