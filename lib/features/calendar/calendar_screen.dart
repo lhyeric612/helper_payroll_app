@@ -5,6 +5,7 @@ import 'package:table_calendar/table_calendar.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
+import '../../core/widgets/helper_switcher.dart';
 import '../../main.dart';
 
 class CalendarScreen extends ConsumerStatefulWidget {
@@ -48,7 +49,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final dateStr = DateFormat('yyyy-MM-dd').format(day);
     final list = _allRecords.where((r) => r['date'] == dateStr).toList();
 
-    // 將已補假的紀錄，同時顯示在補假當日 (compensated_date)
     for (final r in _allRecords) {
       if (r['type'] == 'WORK_ON_HOLIDAY' &&
           r['is_compensated'] == 1 &&
@@ -123,9 +123,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       (r) => r['date'] == dateStr && r['type'] == 'STATUTORY',
     );
 
-    // 選單選項：ANNUAL, SICK, UNPAID, WORK_DAY (合併原本嘅 OT 同 WORK_ON_HOLIDAY)
     String selectedCategory = 'ANNUAL';
-    // 當 selectedCategory == 'WORK_DAY' 時，選擇補償方式：'COMPENSATE' (補假) 或 'PAY' (補錢/OT)
     String compensationMode = 'COMPENSATE';
     final noteController = TextEditingController();
 
@@ -491,9 +489,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            // 多於一位外傭時顯示快速切換器
+            const HelperSwitcher(
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 2),
+            ),
+
             // Apple 原生風格大標題列
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 6),
               child: Row(
                 children: [
                   Text(

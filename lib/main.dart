@@ -108,10 +108,10 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         final modelName = iosInfo.modelName.toLowerCase();
         final machine = iosInfo.utsname.machine.toLowerCase();
 
+        // 移除 iphone19, 誤判（iPhone 18 Pro Max 為 iPhone19,x 直身機）
         if (name.contains('duo') ||
             modelName.contains('duo') ||
-            machine.contains('duo') ||
-            machine.startsWith('iphone19,')) {
+            machine.contains('duo')) {
           if (mounted) {
             setState(() => _isDuoHardware = true);
           }

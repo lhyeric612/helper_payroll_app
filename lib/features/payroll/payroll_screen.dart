@@ -5,6 +5,7 @@ import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
 import '../../core/providers/subscription_provider.dart';
+import '../../core/widgets/helper_switcher.dart';
 import '../../core/widgets/pro_badge.dart';
 import '../subscription/paywall_sheet.dart';
 import 'payslip_preview_screen.dart';
@@ -331,6 +332,9 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // 多於一位外傭時顯示快速切換器
+            const HelperSwitcher(),
+
             Card(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),

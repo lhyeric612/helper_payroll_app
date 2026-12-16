@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/db_helper.dart';
 import '../../core/providers/helper_provider.dart';
 import '../../core/providers/settings_provider.dart';
+import '../../core/widgets/helper_switcher.dart';
 import '../../main.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -102,6 +103,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              // 多於一位外傭時顯示快速切換器
+              const HelperSwitcher(),
+
               // 頂部狀態卡
               Card(
                 elevation: 0,

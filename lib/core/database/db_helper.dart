@@ -420,4 +420,9 @@ class DbHelper {
       _database = null;
     }
   }
+
+  Future<List> getAllHelpers() async {
+    final db = await database;
+    return await db.query('helpers', orderBy: 'id ASC');
+  }
 }

@@ -62,6 +62,31 @@ class HelperProfile {
   }
 }
 
+class HelperListNotifier extends Notifier<List<HelperProfile>> {
+  @override
+  List<HelperProfile> build() {
+    refresh();
+    return const [];
+  }
+
+  Future<void> refresh() async {
+    try {
+      final rows = await DbHelper.instance.getAllHelpers();
+      state = rows
+          .map((row) => HelperProfile.fromMap(Map<String, dynamic>.from(row)))
+          .toList();
+    } catch (_) {
+      final first = await DbHelper.instance.getFirstHelper();
+      state = first != null ? [HelperProfile.fromMap(first)] : const [];
+    }
+  }
+}
+
+final helperListProvider =
+    NotifierProvider<HelperListNotifier, List<HelperProfile>>(
+  HelperListNotifier.new,
+);
+
 class HelperProfileNotifier extends Notifier<HelperProfile> {
   @override
   HelperProfile build() {
@@ -74,6 +99,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
     if (data != null) {
       state = HelperProfile.fromMap(data);
     }
+    await ref.read(helperListProvider.notifier).refresh();
   }
 
   Future<void> switchHelper(int helperId) async {
@@ -122,6 +148,7 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
       renewalCount: renewalCount,
       payDay: payDay,
     );
+    await ref.read(helperListProvider.notifier).refresh();
     return newId;
   }
 
@@ -174,6 +201,21 @@ class HelperProfileNotifier extends Notifier<HelperProfile> {
         renewalCount: renewalCount,
         payDay: payDay,
       );
+    }
+    await ref.read(helperListProvider.notifier).refresh();
+  }
+
+  Future<void> deleteHelper(int helperId) async {
+    await DbHelper.instance.deleteHelper(helperId);
+    await ref.read(helperListProvider.notifier).refresh();
+
+    if (state.id == helperId) {
+      final remaining = ref.read(helperListProvider);
+      if (remaining.isNotEmpty) {
+        state = remaining.first;
+      } else {
+        state = HelperProfile.defaultProfile();
+      }
     }
   }
 }

@@ -22,7 +22,7 @@ class HelperListScreen extends ConsumerStatefulWidget {
 class _HelperListScreenState extends ConsumerState<HelperListScreen> {
   List<Map<String, dynamic>> _helpers = [];
   bool _isLoading = true;
-  bool _isIphoneDuo = false;
+  bool _isDuoHardware = false;
 
   @override
   void initState() {
@@ -38,13 +38,24 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
         final iosInfo = await deviceInfo.iosInfo;
         final name = iosInfo.name.toLowerCase();
         final modelName = iosInfo.modelName.toLowerCase();
-        if (name.contains('duo') || modelName.contains('duo')) {
+        final machine = iosInfo.utsname.machine.toLowerCase();
+        if (name.contains('duo') ||
+            modelName.contains('duo') ||
+            machine.contains('duo')) {
           if (mounted) {
-            setState(() => _isIphoneDuo = true);
+            setState(() => _isDuoHardware = true);
           }
         }
       } catch (_) {}
     }
+  }
+
+  bool _resolveIsIphoneDuo(BuildContext context) {
+    if (_isDuoHardware) return true;
+    if (kIsWeb || !Platform.isIOS) return false;
+    final size = MediaQuery.sizeOf(context);
+    if (size.width <= 0 || size.height <= 0) return false;
+    return (size.longestSide / size.shortestSide) < 1.65;
   }
 
   Future<void> _loadHelpers() async {
@@ -100,7 +111,7 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
 
     if (confirm != true) return;
 
-    await DbHelper.instance.deleteHelper(id);
+    await ref.read(helperProfileProvider.notifier).deleteHelper(id);
     await _loadHelpers();
 
     final currentId = ref.read(helperProfileProvider).id;
@@ -113,6 +124,7 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isIphoneDuo = _resolveIsIphoneDuo(context);
     final activeHelperId = ref.watch(helperProfileProvider).id;
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
@@ -122,10 +134,10 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        automaticallyImplyLeading: !_isIphoneDuo,
+        automaticallyImplyLeading: !isIphoneDuo,
         title: Text(strings.manageHelpersTitle),
       ),
-      floatingActionButton: _isIphoneDuo
+      floatingActionButton: isIphoneDuo
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _onAddHelper(lockAddHelper),
@@ -144,11 +156,19 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
       body: Stack(
         children: [
           Padding(
-            padding: EdgeInsets.only(right: _isIphoneDuo ? 50 : 0),
+            padding: EdgeInsets.only(right: isIphoneDuo ? 50 : 0),
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _helpers.isEmpty
-                    ? Center(child: Text(strings.noHelpersHint))
+                    ? Center(
+                        child: Text(
+                          isIphoneDuo
+                              ? (strings.lang == AppLanguage.en
+                                  ? 'No helpers yet. Tap the button on the right to add.'
+                                  : '暫無僱員資料，請點擊右側按鈕新增')
+                              : strings.noHelpersHint,
+                        ),
+                      )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
                         itemCount: _helpers.length,
@@ -250,7 +270,7 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
                         },
                       ),
           ),
-          if (_isIphoneDuo)
+          if (isIphoneDuo)
             Positioned(
               right: 8,
               bottom: 256,
@@ -277,24 +297,37 @@ class _HelperListScreenState extends ConsumerState<HelperListScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () => _onAddHelper(lockAddHelper),
-                    child: LiquidGlassContainer(
-                      config: const LiquidGlassConfig(
-                        effect: CNGlassEffect.regular,
-                        shape: CNGlassEffectShape.circle,
-                        interactive: true,
-                      ),
-                      child: SizedBox(
-                        width: 52,
-                        height: 52,
-                        child: Icon(
-                          Icons.person_add_alt_1_rounded,
-                          color: isDark ? Colors.white : Colors.black87,
-                          size: 24,
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      GestureDetector(
+                        onTap: () => _onAddHelper(lockAddHelper),
+                        child: LiquidGlassContainer(
+                          config: const LiquidGlassConfig(
+                            effect: CNGlassEffect.regular,
+                            shape: CNGlassEffectShape.circle,
+                            interactive: true,
+                          ),
+                          child: SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: Icon(
+                              lockAddHelper
+                                  ? Icons.lock_outline_rounded
+                                  : Icons.person_add_alt_1_rounded,
+                              color: isDark ? Colors.white : Colors.black87,
+                              size: 24,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      if (lockAddHelper)
+                        const Positioned(
+                          top: -4,
+                          right: -2,
+                          child: ProBadge(fontSize: 8),
+                        ),
+                    ],
                   ),
                 ],
               ),

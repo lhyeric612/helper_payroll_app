@@ -34,7 +34,7 @@ class ManageHelperScreen extends ConsumerStatefulWidget {
 class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   int? _editingHelperId;
   bool _isLoading = true;
-  bool _isIphoneDuo = false;
+  bool _isDuoHardware = false;
   SalaryType _salaryType = SalaryType.monthly;
   List<Map<String, dynamic>> _contractHistory = [];
 
@@ -80,13 +80,24 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
         final iosInfo = await deviceInfo.iosInfo;
         final name = iosInfo.name.toLowerCase();
         final modelName = iosInfo.modelName.toLowerCase();
-        if (name.contains('duo') || modelName.contains('duo')) {
+        final machine = iosInfo.utsname.machine.toLowerCase();
+        if (name.contains('duo') ||
+            modelName.contains('duo') ||
+            machine.contains('duo')) {
           if (mounted) {
-            setState(() => _isIphoneDuo = true);
+            setState(() => _isDuoHardware = true);
           }
         }
       } catch (_) {}
     }
+  }
+
+  bool _resolveIsIphoneDuo(BuildContext context) {
+    if (_isDuoHardware) return true;
+    if (kIsWeb || !Platform.isIOS) return false;
+    final size = MediaQuery.sizeOf(context);
+    if (size.width <= 0 || size.height <= 0) return false;
+    return (size.longestSide / size.shortestSide) < 1.65;
   }
 
   Future<void> _loadContractHistory() async {
@@ -373,7 +384,6 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     );
 
     if (confirmed == true) {
-      // 1. 先將續約前嘅舊合約資料存入 contract_history
       if (_editingHelperId != null) {
         final oldSalary = double.tryParse(_salaryController.text) ?? 4990;
         final oldDaily = double.tryParse(_dailyRateController.text) ?? (oldSalary / 30);
@@ -396,7 +406,6 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
         });
       }
 
-      // 2. 套用新合約日期及調整後嘅薪金津貼
       final newSalary = double.tryParse(dialogSalaryCtrl.text) ?? 4990;
       final newDaily = double.tryParse(dialogDailyCtrl.text) ?? (newSalary / 30);
       final newHourly = double.tryParse(dialogHourlyCtrl.text) ?? 0;
@@ -446,6 +455,13 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
   }
 
   Future<void> _saveNewHelper(AppStrings strings) async {
+    final isPro = ref.read(subscriptionProvider);
+    final existingHelpers = ref.read(helperListProvider);
+    if (existingHelpers.isNotEmpty && !isPro) {
+      showPaywallSheet(context);
+      return;
+    }
+
     final salary = double.tryParse(_salaryController.text) ?? 4990;
     final dailyRate = double.tryParse(_dailyRateController.text) ?? (salary / 30);
     final hourlyRate = double.tryParse(_hourlyRateController.text) ?? 0;
@@ -580,6 +596,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isIphoneDuo = _resolveIsIphoneDuo(context);
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final isPro = ref.watch(subscriptionProvider);
@@ -594,7 +611,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
     if (_isLoading) {
       return Scaffold(
         appBar: AppBar(
-          automaticallyImplyLeading: !_isIphoneDuo,
+          automaticallyImplyLeading: !isIphoneDuo,
           title: Text(strings.helperProfileTitle),
         ),
         body: const Center(child: CircularProgressIndicator()),
@@ -603,13 +620,13 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        automaticallyImplyLeading: !_isIphoneDuo,
+        automaticallyImplyLeading: !isIphoneDuo,
         title: Text(widget.isCreatingNew ? strings.addHelperBtn : strings.helperProfileTitle),
       ),
       body: Stack(
         children: [
           Padding(
-            padding: EdgeInsets.only(right: _isIphoneDuo ? 50 : 0),
+            padding: EdgeInsets.only(right: isIphoneDuo ? 50 : 0),
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -900,7 +917,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
 
                 const SizedBox(height: 16),
 
-                if (widget.isCreatingNew && !_isIphoneDuo)
+                if (widget.isCreatingNew && !isIphoneDuo)
                   SizedBox(
                     width: double.infinity,
                     height: 50,
@@ -1012,7 +1029,7 @@ class _ManageHelperScreenState extends ConsumerState<ManageHelperScreen> {
               ],
             ),
           ),
-          if (_isIphoneDuo)
+          if (isIphoneDuo)
             Positioned(
               right: 8,
               bottom: widget.isCreatingNew ? 256 : 320,
