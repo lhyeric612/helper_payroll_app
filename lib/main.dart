@@ -9,7 +9,9 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'core/database/db_helper.dart';
+import 'core/providers/helper_provider.dart';
 import 'core/providers/settings_provider.dart';
+import 'core/services/family_share_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/widgets/ad_banner_widget.dart';
 import 'features/calendar/calendar_screen.dart';
@@ -112,6 +114,52 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
   void initState() {
     super.initState();
     _checkDevice();
+    _initFamilyRealtimeSync();
+  }
+
+  @override
+  void dispose() {
+    FamilyShareService.stopRealtimeSync();
+    super.dispose();
+  }
+
+  /// App 啟動時若已加入家庭共享，自動背景啟動即時監聽並刷新 UI
+  Future<void> _initFamilyRealtimeSync() async {
+    try {
+      final info = await FamilyShareService.getStatus();
+      if (!mounted || !info.hasHousehold) return;
+
+      await FamilyShareService.startRealtimeSync(
+        onRemoteDataUpdated: () async {
+          if (!mounted) return;
+          await _refreshAllDataAfterSync();
+        },
+      );
+    } catch (_) {
+      // 離線或未登入時維持本地模式
+    }
+  }
+
+  Future<void> _refreshAllDataAfterSync() async {
+    await ref.read(helperListProvider.notifier).refresh();
+    final helpers = ref.read(helperListProvider);
+    final currentId = ref.read(helperProfileProvider).id;
+
+    if (helpers.isNotEmpty) {
+      final exists = helpers.any((h) => h.id == currentId);
+      final targetId = exists ? currentId : helpers.first.id;
+      await ref.read(helperProfileProvider.notifier).switchHelper(targetId);
+    } else {
+      final first = await DbHelper.instance.getFirstHelper();
+      if (first != null) {
+        await ref
+            .read(helperProfileProvider.notifier)
+            .switchHelper(first['id'] as int);
+      }
+    }
+
+    ref.read(leaveDataVersionProvider.notifier).notifyChanged();
+    ref.read(refreshTriggerProvider.notifier).state++;
   }
 
   Future<void> _checkDevice() async {

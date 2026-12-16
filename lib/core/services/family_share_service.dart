@@ -5,7 +5,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -40,10 +40,16 @@ class FamilyShareService {
   static const _prefHouseholdId = 'family_household_id';
   static const _prefInviteCode = 'family_invite_code';
 
+  static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _householdSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _helpersSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _historiesSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _leavesSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _payrollsSub;
+
+  static Timer? _autoPushTimer;
+  static bool _isApplyingRemote = false;
+  static bool _isPushing = false;
+  static bool _pendingPushAfterCurrent = false;
 
   static FirebaseAuth get _auth => FirebaseAuth.instance;
   static FirebaseFirestore get _firestore => FirebaseFirestore.instance;
@@ -59,6 +65,57 @@ class FamilyShareService {
   static Future<String?> getSavedHouseholdId() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_prefHouseholdId);
+  }
+
+  /// 本地 SQLite 有任何新增／修改／刪除時呼叫，800ms 內合併連續改動後自動背景同步上雲端
+  static void scheduleAutoPush() {
+    if (_isApplyingRemote) return;
+    _autoPushTimer?.cancel();
+    _autoPushTimer = Timer(const Duration(milliseconds: 800), () {
+      _executeAutoPush();
+    });
+  }
+
+  static Future<void> _executeAutoPush() async {
+    if (_isApplyingRemote || currentUser == null) return;
+    final householdId = await getSavedHouseholdId();
+    if (householdId == null || householdId.isEmpty) return;
+
+    if (_isPushing) {
+      _pendingPushAfterCurrent = true;
+      return;
+    }
+
+    _isPushing = true;
+    try {
+      await pushAllLocalToCloud(householdId);
+      debugPrint('✅ 家庭共享已自動背景同步');
+    } catch (e) {
+      debugPrint('⚠️ 家庭共享自動同步略過: $e');
+    } finally {
+      _isPushing = false;
+      if (_pendingPushAfterCurrent) {
+        _pendingPushAfterCurrent = false;
+        scheduleAutoPush();
+      }
+    }
+  }
+
+  /// 刪除本地紀錄時，同步刪除 Firestore 對應文件，避免被其他成員重新拉回舊紀錄
+  static Future<void> deleteRemoteDoc(String collectionName, int id) async {
+    if (_isApplyingRemote || currentUser == null) return;
+    final householdId = await getSavedHouseholdId();
+    if (householdId == null || householdId.isEmpty) return;
+    try {
+      await _firestore
+          .collection('households')
+          .doc(householdId)
+          .collection(collectionName)
+          .doc('$id')
+          .delete();
+    } catch (e) {
+      debugPrint('⚠️ 家庭共享刪除遠端文件略過 ($collectionName/$id): $e');
+    }
   }
 
   static Future<FamilyShareInfo> getStatus() async {
@@ -97,10 +154,17 @@ class FamilyShareService {
           final data = doc.data()!;
           inviteCode = data['inviteCode'] as String?;
           final members = List<String>.from(data['memberUids'] ?? []);
-          memberCount = members.length;
-          isOwner = data['ownerUid'] == user.uid;
-          if (inviteCode != null) {
-            await prefs.setString(_prefInviteCode, inviteCode);
+          if (!members.contains(user.uid)) {
+            await prefs.remove(_prefHouseholdId);
+            await prefs.remove(_prefInviteCode);
+            householdId = null;
+            inviteCode = null;
+          } else {
+            memberCount = members.length;
+            isOwner = data['ownerUid'] == user.uid;
+            if (inviteCode != null) {
+              await prefs.setString(_prefInviteCode, inviteCode);
+            }
           }
         } else {
           await prefs.remove(_prefHouseholdId);
@@ -205,7 +269,6 @@ class FamilyShareService {
     }
 
     String inviteCode = _generateInviteCode();
-    // 確保邀請碼無重複
     for (int i = 0; i < 5; i++) {
       final dup = await _firestore
           .collection('households')
@@ -336,143 +399,228 @@ class FamilyShareService {
     final leavesSnap = await baseRef.collection('leave_records').get();
     final payrollsSnap = await baseRef.collection('payroll_records').get();
 
-    await db.transaction((txn) async {
-      await txn.delete('helpers');
-      await txn.delete('contract_history');
-      await txn.delete('leave_records');
-      await txn.delete('payroll_records');
+    _isApplyingRemote = true;
+    try {
+      await db.transaction((txn) async {
+        await txn.delete('helpers');
+        await txn.delete('contract_history');
+        await txn.delete('leave_records');
+        await txn.delete('payroll_records');
 
-      for (final doc in helpersSnap.docs) {
-        await txn.insert(
-          'helpers',
-          doc.data(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-      for (final doc in historiesSnap.docs) {
-        await txn.insert(
-          'contract_history',
-          doc.data(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-      for (final doc in leavesSnap.docs) {
-        await txn.insert(
-          'leave_records',
-          doc.data(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-      for (final doc in payrollsSnap.docs) {
-        await txn.insert(
-          'payroll_records',
-          doc.data(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-    });
+        for (final doc in helpersSnap.docs) {
+          await txn.insert(
+            'helpers',
+            doc.data(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        for (final doc in historiesSnap.docs) {
+          await txn.insert(
+            'contract_history',
+            doc.data(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        for (final doc in leavesSnap.docs) {
+          await txn.insert(
+            'leave_records',
+            doc.data(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        for (final doc in payrollsSnap.docs) {
+          await txn.insert(
+            'payroll_records',
+            doc.data(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      });
+    } finally {
+      _isApplyingRemote = false;
+    }
   }
 
   static Future<void> startRealtimeSync({
     required void Function() onRemoteDataUpdated,
+    void Function(FamilyShareInfo info)? onHouseholdUpdated,
   }) async {
     await stopRealtimeSync();
     final householdId = await getSavedHouseholdId();
-    if (householdId == null || householdId.isEmpty || currentUser == null) {
+    final user = currentUser;
+    if (householdId == null || householdId.isEmpty || user == null) {
       return;
     }
 
     final baseRef = _firestore.collection('households').doc(householdId);
 
+    // 監聽家庭主文件（成員加入、退出或家庭空間被解散時即時更新人數與狀態）
+    _householdSub = baseRef.snapshots().listen((docSnap) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (!docSnap.exists) {
+        await prefs.remove(_prefHouseholdId);
+        await prefs.remove(_prefInviteCode);
+        await stopRealtimeSync();
+        onHouseholdUpdated?.call(
+          FamilyShareInfo(
+            isSignedIn: true,
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName,
+          ),
+        );
+        return;
+      }
+
+      final data = docSnap.data()!;
+      final members = List<String>.from(data['memberUids'] ?? []);
+      if (!members.contains(user.uid)) {
+        await prefs.remove(_prefHouseholdId);
+        await prefs.remove(_prefInviteCode);
+        await stopRealtimeSync();
+        onHouseholdUpdated?.call(
+          FamilyShareInfo(
+            isSignedIn: true,
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName,
+          ),
+        );
+        return;
+      }
+
+      final inviteCode = data['inviteCode'] as String?;
+      if (inviteCode != null) {
+        await prefs.setString(_prefInviteCode, inviteCode);
+      }
+
+      onHouseholdUpdated?.call(
+        FamilyShareInfo(
+          isSignedIn: true,
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+          householdId: docSnap.id,
+          inviteCode: inviteCode,
+          memberCount: members.length,
+          isOwner: data['ownerUid'] == user.uid,
+        ),
+      );
+    });
+
     _helpersSub = baseRef.collection('helpers').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites) return;
-      final db = await DbHelper.instance.database;
-      for (final change in snap.docChanges) {
-        if (change.type == DocumentChangeType.removed) {
-          final id = int.tryParse(change.doc.id);
-          if (id != null) {
-            await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
+      _isApplyingRemote = true;
+      try {
+        final db = await DbHelper.instance.database;
+        for (final change in snap.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            final id = int.tryParse(change.doc.id);
+            if (id != null) {
+              await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+            }
+          } else if (change.doc.data() != null) {
+            await db.insert(
+              'helpers',
+              change.doc.data()!,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
           }
-        } else if (change.doc.data() != null) {
-          await db.insert(
-            'helpers',
-            change.doc.data()!,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
         }
+      } finally {
+        _isApplyingRemote = false;
       }
       onRemoteDataUpdated();
     });
 
     _historiesSub =
         baseRef.collection('contract_history').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites) return;
-      final db = await DbHelper.instance.database;
-      for (final change in snap.docChanges) {
-        if (change.type == DocumentChangeType.removed) {
-          final id = int.tryParse(change.doc.id);
-          if (id != null) {
-            await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
+      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
+      _isApplyingRemote = true;
+      try {
+        final db = await DbHelper.instance.database;
+        for (final change in snap.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            final id = int.tryParse(change.doc.id);
+            if (id != null) {
+              await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
+            }
+          } else if (change.doc.data() != null) {
+            await db.insert(
+              'contract_history',
+              change.doc.data()!,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
           }
-        } else if (change.doc.data() != null) {
-          await db.insert(
-            'contract_history',
-            change.doc.data()!,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
         }
+      } finally {
+        _isApplyingRemote = false;
       }
       onRemoteDataUpdated();
     });
 
     _leavesSub =
         baseRef.collection('leave_records').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites) return;
-      final db = await DbHelper.instance.database;
-      for (final change in snap.docChanges) {
-        if (change.type == DocumentChangeType.removed) {
-          final id = int.tryParse(change.doc.id);
-          if (id != null) {
-            await db.delete('leave_records', where: 'id = ?', whereArgs: [id]);
+      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
+      _isApplyingRemote = true;
+      try {
+        final db = await DbHelper.instance.database;
+        for (final change in snap.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            final id = int.tryParse(change.doc.id);
+            if (id != null) {
+              await db.delete('leave_records', where: 'id = ?', whereArgs: [id]);
+            }
+          } else if (change.doc.data() != null) {
+            await db.insert(
+              'leave_records',
+              change.doc.data()!,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
           }
-        } else if (change.doc.data() != null) {
-          await db.insert(
-            'leave_records',
-            change.doc.data()!,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
         }
+      } finally {
+        _isApplyingRemote = false;
       }
       onRemoteDataUpdated();
     });
 
     _payrollsSub =
         baseRef.collection('payroll_records').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites) return;
-      final db = await DbHelper.instance.database;
-      for (final change in snap.docChanges) {
-        if (change.type == DocumentChangeType.removed) {
-          final id = int.tryParse(change.doc.id);
-          if (id != null) {
-            await db.delete('payroll_records', where: 'id = ?', whereArgs: [id]);
+      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
+      _isApplyingRemote = true;
+      try {
+        final db = await DbHelper.instance.database;
+        for (final change in snap.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            final id = int.tryParse(change.doc.id);
+            if (id != null) {
+              await db.delete('payroll_records', where: 'id = ?', whereArgs: [id]);
+            }
+          } else if (change.doc.data() != null) {
+            await db.insert(
+              'payroll_records',
+              change.doc.data()!,
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
           }
-        } else if (change.doc.data() != null) {
-          await db.insert(
-            'payroll_records',
-            change.doc.data()!,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
         }
+      } finally {
+        _isApplyingRemote = false;
       }
       onRemoteDataUpdated();
     });
   }
 
   static Future<void> stopRealtimeSync() async {
+    _autoPushTimer?.cancel();
+    _autoPushTimer = null;
+    await _householdSub?.cancel();
     await _helpersSub?.cancel();
     await _historiesSub?.cancel();
     await _leavesSub?.cancel();
     await _payrollsSub?.cancel();
+    _householdSub = null;
     _helpersSub = null;
     _historiesSub = null;
     _leavesSub = null;

@@ -26,6 +26,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _autoBackupEnabled = true;
   String _appVersion = '';
   FamilyShareInfo _familyInfo = const FamilyShareInfo(isSignedIn: false);
+  void Function(void Function())? _dialogSetState;
 
   @override
   void initState() {
@@ -78,12 +79,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final info = await FamilyShareService.getStatus();
     if (mounted) {
       setState(() => _familyInfo = info);
+      _dialogSetState?.call(() {});
     }
     if (info.hasHousehold) {
       await FamilyShareService.startRealtimeSync(
         onRemoteDataUpdated: () async {
           if (!mounted) return;
           await _refreshAllDataAfterSync();
+        },
+        onHouseholdUpdated: (updatedInfo) {
+          if (!mounted) return;
+          setState(() => _familyInfo = updatedInfo);
+          _dialogSetState?.call(() {});
         },
       );
     }
@@ -102,6 +109,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            _dialogSetState = setDialogState;
+
             Future<void> runAction(Future<void> Function() task, String successMsg) async {
               setDialogState(() => isBusy = true);
               try {
@@ -376,6 +385,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       },
     );
 
+    _dialogSetState = null;
     inviteCodeController.dispose();
   }
 
@@ -531,6 +541,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final strings = AppStrings(settings.language);
     final notifier = ref.read(settingsProvider.notifier);
     final isPro = ref.watch(subscriptionProvider);
+
+    ref.listen<int>(refreshTriggerProvider, (_, __) {
+      _loadFamilyShareStatus();
+    });
 
     String t(String zhHant, String zhHans, String en) => switch (settings.language) {
           AppLanguage.zhHant => zhHant,

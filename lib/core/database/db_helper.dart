@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
+import '../services/family_share_service.dart';
 
 class DbHelper {
   static final DbHelper instance = DbHelper._init();
@@ -156,7 +157,9 @@ class DbHelper {
 
   Future<int> insertHelper(Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.insert('helpers', row);
+    final id = await db.insert('helpers', row);
+    FamilyShareService.scheduleAutoPush();
+    return id;
   }
 
   Future<List<Map<String, dynamic>>> getHelpers() async {
@@ -173,18 +176,34 @@ class DbHelper {
 
   Future<int> updateHelper(int id, Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.update('helpers', row, where: 'id = ?', whereArgs: [id]);
+    final count = await db.update('helpers', row, where: 'id = ?', whereArgs: [id]);
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<int> deleteHelper(int id) async {
     final db = await instance.database;
+    final histories = await db.query(
+      'contract_history',
+      columns: ['id'],
+      where: 'helper_id = ?',
+      whereArgs: [id],
+    );
     await db.delete('contract_history', where: 'helper_id = ?', whereArgs: [id]);
-    return await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+    final count = await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+    for (final h in histories) {
+      FamilyShareService.deleteRemoteDoc('contract_history', h['id'] as int);
+    }
+    FamilyShareService.deleteRemoteDoc('helpers', id);
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<int> insertContractHistory(Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.insert('contract_history', row);
+    final id = await db.insert('contract_history', row);
+    FamilyShareService.scheduleAutoPush();
+    return id;
   }
 
   Future<List<Map<String, dynamic>>> getContractHistory(int helperId) async {
@@ -199,12 +218,17 @@ class DbHelper {
 
   Future<int> deleteContractHistory(int id) async {
     final db = await instance.database;
-    return await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
+    final count = await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
+    FamilyShareService.deleteRemoteDoc('contract_history', id);
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<int> insertLeaveRecord(Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.insert('leave_records', row);
+    final id = await db.insert('leave_records', row);
+    FamilyShareService.scheduleAutoPush();
+    return id;
   }
 
   /// 從 assets/holidays.json 讀取並自動匯入香港法定勞工假期（防重複）
@@ -212,6 +236,7 @@ class DbHelper {
     final db = await instance.database;
     final String jsonString = await rootBundle.loadString('assets/holidays.json');
     final Map<String, dynamic> holidays = json.decode(jsonString) as Map<String, dynamic>;
+    bool insertedAny = false;
 
     for (final entry in holidays.entries) {
       final existing = await db.query(
@@ -228,7 +253,11 @@ class DbHelper {
           'is_compensated': 1,
           'note': entry.value.toString(),
         });
+        insertedAny = true;
       }
+    }
+    if (insertedAny) {
+      FamilyShareService.scheduleAutoPush();
     }
   }
 
@@ -282,11 +311,14 @@ class DbHelper {
   /// 刪除指定假期紀錄
   Future<int> deleteLeaveRecord(int id) async {
     final db = await instance.database;
-    return await db.delete(
+    final count = await db.delete(
       'leave_records',
       where: 'id = ?',
       whereArgs: [id],
     );
+    FamilyShareService.deleteRemoteDoc('leave_records', id);
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<List<Map<String, dynamic>>> getPendingCompensations(int helperId) async {
@@ -334,7 +366,9 @@ class DbHelper {
 
   Future<int> insertPayroll(Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.insert('payroll_records', row);
+    final id = await db.insert('payroll_records', row);
+    FamilyShareService.scheduleAutoPush();
+    return id;
   }
 
   Future<Map<String, dynamic>?> getFirstHelper() async {
@@ -357,11 +391,12 @@ class DbHelper {
         whereArgs: [existing['id']],
       );
     }
+    FamilyShareService.scheduleAutoPush();
   }
 
   Future<int> markLeaveCompensated(int id, String compensatedDate) async {
     final db = await instance.database;
-    return await db.update(
+    final count = await db.update(
       'leave_records',
       {
         'is_compensated': 1,
@@ -370,6 +405,8 @@ class DbHelper {
       where: 'id = ?',
       whereArgs: [id],
     );
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<List<Map<String, dynamic>>> getPayrollHistory(int helperId) async {
@@ -396,21 +433,26 @@ class DbHelper {
 
   Future<int> updatePayroll(int id, Map<String, dynamic> row) async {
     final db = await instance.database;
-    return await db.update(
+    final count = await db.update(
       'payroll_records',
       row,
       where: 'id = ?',
       whereArgs: [id],
     );
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<int> deletePayroll(int id) async {
     final db = await instance.database;
-    return await db.delete(
+    final count = await db.delete(
       'payroll_records',
       where: 'id = ?',
       whereArgs: [id],
     );
+    FamilyShareService.deleteRemoteDoc('payroll_records', id);
+    FamilyShareService.scheduleAutoPush();
+    return count;
   }
 
   Future<void> closeDatabase() async {
