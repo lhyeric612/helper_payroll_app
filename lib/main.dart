@@ -89,7 +89,7 @@ class MainScaffold extends ConsumerStatefulWidget {
 
 class _MainScaffoldState extends ConsumerState<MainScaffold> {
   int _currentIndex = 0;
-  bool _isIphoneDuo = false;
+  bool _isDuoHardware = false;
 
   bool get _isLiquidGlass => !kIsWeb && Platform.isIOS;
 
@@ -106,13 +106,31 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         final iosInfo = await deviceInfo.iosInfo;
         final name = iosInfo.name.toLowerCase();
         final modelName = iosInfo.modelName.toLowerCase();
-        if (name.contains('duo') || modelName.contains('duo')) {
+        final machine = iosInfo.utsname.machine.toLowerCase();
+
+        if (name.contains('duo') ||
+            modelName.contains('duo') ||
+            machine.contains('duo') ||
+            machine.startsWith('iphone19,')) {
           if (mounted) {
-            setState(() => _isIphoneDuo = true);
+            setState(() => _isDuoHardware = true);
           }
         }
       } catch (_) {}
     }
+  }
+
+  /// 結合硬件識別與螢幕長寬比：摺疊機展開時長寬比（長邊/短邊）遠小於一般直身 iPhone（~2.16）
+  bool _resolveIsIphoneDuo(BuildContext context) {
+    if (_isDuoHardware) return true;
+    if (!_isLiquidGlass) return false;
+
+    final size = MediaQuery.sizeOf(context);
+    if (size.width <= 0 || size.height <= 0) return false;
+
+    final aspectRatio = size.longestSide / size.shortestSide;
+    // 普通直身 iPhone 長寬比約 2.16；iPhone Duo 展開時約 1.15 ~ 1.55
+    return aspectRatio < 1.65;
   }
 
   void _onTabSelected(int index) {
@@ -126,6 +144,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
   @override
   Widget build(BuildContext context) {
+    final isIphoneDuo = _resolveIsIphoneDuo(context);
     final settings = ref.watch(settingsProvider);
     final strings = AppStrings(settings.language);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -135,13 +154,13 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       DashboardScreen(
         onGoToCalendar: () => _onTabSelected(1),
         onGoToPayroll: () => _onTabSelected(2),
-        showRefreshButton: !_isIphoneDuo,
+        showRefreshButton: !isIphoneDuo,
       ),
       CalendarScreen(
-        showFab: !_isIphoneDuo,
+        showFab: !isIphoneDuo,
       ),
       PayrollScreen(
-        showRefreshButton: !_isIphoneDuo,
+        showRefreshButton: !isIphoneDuo,
       ),
       const SettingsScreen(),
     ];
@@ -169,12 +188,12 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
               ),
               SafeArea(
                 top: false,
-                bottom: _isIphoneDuo || !_isLiquidGlass,
+                bottom: isIphoneDuo || !_isLiquidGlass,
                 child: AdBannerWidget(
-                  rightPadding: _isIphoneDuo ? 68 : 0,
+                  rightPadding: isIphoneDuo ? 68 : 0,
                 ),
               ),
-              if (_isLiquidGlass && !_isIphoneDuo)
+              if (_isLiquidGlass && !isIphoneDuo)
                 SafeArea(
                   top: false,
                   child: Padding(
@@ -275,7 +294,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                 ),
             ],
           ),
-          if (_isIphoneDuo)
+          if (isIphoneDuo)
             Positioned(
               right: 8,
               bottom: 58,
