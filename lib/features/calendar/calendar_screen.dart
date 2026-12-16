@@ -466,6 +466,15 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       _initAndLoad();
     });
 
+    // 監聽雲端同步、雲端還原或跨頁假期變動，自動重新讀取 SQLite 並重繪月曆
+    ref.listen<int>(leaveDataVersionProvider, (_, __) {
+      _loadRecords();
+    });
+
+    ref.listen<int>(refreshTriggerProvider, (_, __) {
+      _initAndLoad();
+    });
+
     final selectedDateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
     final dayRecords = _getEventsForDay(_selectedDay);
 

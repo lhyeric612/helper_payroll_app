@@ -26,6 +26,26 @@ class BackupService {
     return p.join(dbFolder, _dbFileName);
   }
 
+  /// 強制將 SQLite WAL 暫存日誌合併寫入主 .db 檔案，確保最新月曆及出糧紀錄完整包含在備份內
+  static Future<void> _checkpointDatabase() async {
+    try {
+      final db = await DbHelper.instance.database;
+      await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (e) {
+      debugPrint('⚠️ WAL checkpoint skipped: $e');
+    }
+  }
+
+  /// 清除殘留的 -wal 與 -shm 檔案，防止還原後被舊暫存日誌覆蓋
+  static Future<void> _deleteWalFiles(String dbPath) async {
+    for (final suffix in ['-wal', '-shm']) {
+      final sideFile = File('$dbPath$suffix');
+      if (await sideFile.exists()) {
+        await sideFile.delete();
+      }
+    }
+  }
+
   /// 讀取自動備份開關狀態（預設為開啟 true）
   static Future<bool> isAutoBackupEnabled() async {
     final prefs = await SharedPreferences.getInstance();
@@ -49,6 +69,8 @@ class BackupService {
   /// 一鍵備份至雲端 (iOS/macOS -> iCloud, Android -> Google Drive)
   static Future<bool> exportBackup() async {
     if (kIsWeb) return false;
+
+    await _checkpointDatabase();
 
     final dbPath = await _getDbPath();
     final dbFile = File(dbPath);
@@ -99,6 +121,8 @@ class BackupService {
       }
 
       _isAutoBackingUp = true;
+
+      await _checkpointDatabase();
 
       final dbPath = await _getDbPath();
       final dbFile = File(dbPath);
@@ -162,9 +186,10 @@ class BackupService {
         throw Exception('Invalid SQLite backup file');
       }
 
-      // 關閉現有資料庫連線並覆蓋
+      // 關閉現有資料庫連線、清除舊 WAL 日誌並覆蓋主資料庫
       await DbHelper.instance.closeDatabase();
       final dbPath = await _getDbPath();
+      await _deleteWalFiles(dbPath);
       await tempFile.copy(dbPath);
 
       return true;
