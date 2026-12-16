@@ -153,8 +153,14 @@ class FamilyShareService {
       nonce: nonce,
     );
 
+    final idToken = appleCredential.identityToken;
+    if (idToken == null || idToken.isEmpty) {
+      throw Exception('無法從 Apple 取得 identityToken');
+    }
+
     final oauthCredential = OAuthProvider('apple.com').credential(
-      idToken: appleCredential.identityToken,
+      idToken: idToken,
+      accessToken: appleCredential.authorizationCode,
       rawNonce: rawNonce,
     );
 
