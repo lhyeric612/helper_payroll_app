@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -27,6 +28,11 @@ final refreshTriggerProvider = StateProvider<int>((ref) => 0);
 /// 用於喺 iPhone Duo 右側懸浮 Add 掣觸發月曆頁登記假期 / OT
 final addLeaveTriggerProvider = StateProvider<int>((ref) => 0);
 
+/// 家庭共享狀態全域 Provider（避免重複建立 Firestore 監聽器）
+final familyShareInfoProvider = StateProvider<FamilyShareInfo>(
+  (ref) => const FamilyShareInfo(isSignedIn: false),
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
@@ -41,7 +47,6 @@ Future<void> main() async {
     await MobileAds.instance.initialize();
   }
 
-  // 檢查資料庫是否已有僱員：首次安裝無任何僱員時先進入新手導覽與建立首位僱員
   final existingHelpers = await DbHelper.instance.getHelpers();
   final showOnboarding = existingHelpers.isEmpty;
 
@@ -107,6 +112,7 @@ class MainScaffold extends ConsumerStatefulWidget {
 class _MainScaffoldState extends ConsumerState<MainScaffold> {
   int _currentIndex = 0;
   bool _isDuoHardware = false;
+  Timer? _syncRefreshDebounce;
 
   bool get _isLiquidGlass => !kIsWeb && Platform.isIOS;
 
@@ -119,25 +125,36 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
   @override
   void dispose() {
+    _syncRefreshDebounce?.cancel();
     FamilyShareService.stopRealtimeSync();
     super.dispose();
   }
 
-  /// App 啟動時若已加入家庭共享，自動背景啟動即時監聽並刷新 UI
+  /// App 啟動時統一管理唯一一條家庭共享即時監聽通道，並合併高頻 UI 刷新
   Future<void> _initFamilyRealtimeSync() async {
     try {
       final info = await FamilyShareService.getStatus();
-      if (!mounted || !info.hasHousehold) return;
+      if (!mounted) return;
+      ref.read(familyShareInfoProvider.notifier).state = info;
+      if (!info.hasHousehold) return;
 
       await FamilyShareService.startRealtimeSync(
-        onRemoteDataUpdated: () async {
+        onRemoteDataUpdated: _scheduleDebouncedUiRefresh,
+        onHouseholdUpdated: (updatedInfo) {
           if (!mounted) return;
-          await _refreshAllDataAfterSync();
+          ref.read(familyShareInfoProvider.notifier).state = updatedInfo;
         },
       );
-    } catch (_) {
-      // 離線或未登入時維持本地模式
-    }
+    } catch (_) {}
+  }
+
+  void _scheduleDebouncedUiRefresh() {
+    _syncRefreshDebounce?.cancel();
+    _syncRefreshDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) {
+        _refreshAllDataAfterSync();
+      }
+    });
   }
 
   Future<void> _refreshAllDataAfterSync() async {
@@ -182,7 +199,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
     }
   }
 
-  /// 結合硬件識別與螢幕長寬比：摺疊機展開時長寬比（長邊/短邊）遠小於一般直身 iPhone（~2.16）
   bool _resolveIsIphoneDuo(BuildContext context) {
     if (_isDuoHardware) return true;
     if (!_isLiquidGlass) return false;
@@ -191,7 +207,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
     if (size.width <= 0 || size.height <= 0) return false;
 
     final aspectRatio = size.longestSide / size.shortestSide;
-    // 普通直身 iPhone 長寬比約 2.16；iPhone Duo 展開時約 1.15 ~ 1.55
     return aspectRatio < 1.65;
   }
 
@@ -363,7 +378,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 獨立圓形 Refresh 按鈕
                   GestureDetector(
                     onTap: () {
                       HapticFeedback.lightImpact();
@@ -412,7 +426,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  // iPhone Duo 專用：右側固定展開垂直 Liquid Glass Tab Bar 膠囊
                   LiquidGlassContainer(
                     config: const LiquidGlassConfig(
                       effect: CNGlassEffect.regular,
@@ -429,7 +442,6 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                         height: itemHeight * navItems.length,
                         child: Stack(
                           children: [
-                            // 滑動選中膠囊背景
                             AnimatedPositioned(
                               duration: const Duration(milliseconds: 260),
                               curve: Curves.easeOutBack,

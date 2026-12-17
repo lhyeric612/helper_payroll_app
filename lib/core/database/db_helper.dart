@@ -353,15 +353,24 @@ class DbHelper {
     return res.length;
   }
 
-  /// 計算指定月份已登記的加班 (OT) 日數 (payMonth 格式: 'yyyy-MM')
-  Future<int> getOvertimeCountByMonth(int helperId, String payMonth) async {
+  /// 計算指定月份已登記的加班 (OT) 日數，支援半日 (0.5) 與全日 (1.0) (payMonth 格式: 'yyyy-MM')
+  Future<double> getOvertimeCountByMonth(int helperId, String payMonth) async {
     final db = await instance.database;
     final res = await db.query(
       'leave_records',
       where: 'helper_id = ? AND type = ? AND date LIKE ?',
       whereArgs: [helperId, 'OT', '$payMonth-%'],
     );
-    return res.length;
+    double total = 0.0;
+    for (final row in res) {
+      final note = (row['note'] as String?) ?? '';
+      if (note.startsWith('[HALF_DAY]')) {
+        total += 0.5;
+      } else {
+        total += 1.0;
+      }
+    }
+    return total;
   }
 
   Future<int> insertPayroll(Map<String, dynamic> row) async {

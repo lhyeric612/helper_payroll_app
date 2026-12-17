@@ -61,6 +61,13 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
     }
   }
 
+  String _formatDaysCount(double days) {
+    if (days % 1 == 0) {
+      return days.toInt().toString();
+    }
+    return days.toStringAsFixed(1);
+  }
+
   Future<void> _syncCalendarDataForMonth() async {
     final helperId = ref.read(helperProfileProvider).id;
     final payMonthStr = DateFormat('yyyy-MM').format(_selectedMonth);
@@ -71,7 +78,7 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
 
     if (mounted) {
       final otPay = otDays * dailyRate;
-      _overtimeDaysController.text = otDays.toString();
+      _overtimeDaysController.text = _formatDaysCount(otDays);
       _overtimePayController.text = otPay == 0 ? '0' : otPay.toStringAsFixed(1);
 
       final deduction = unpaidDays * dailyRate;
@@ -314,6 +321,10 @@ class _PayrollScreenState extends ConsumerState<PayrollScreen> {
 
     ref.listen(helperProfileProvider.select((p) => p.id), (_, __) {
       _loadHistory();
+      _syncCalendarDataForMonth();
+    });
+
+    ref.listen<int>(leaveDataVersionProvider, (_, __) {
       _syncCalendarDataForMonth();
     });
 

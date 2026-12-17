@@ -46,10 +46,16 @@ class FamilyShareService {
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _leavesSub;
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _payrollsSub;
 
+  static String? _activeListeningHouseholdId;
+  static void Function()? _onRemoteDataUpdatedCallback;
+  static void Function(FamilyShareInfo info)? _onHouseholdUpdatedCallback;
+
   static Timer? _autoPushTimer;
   static bool _isApplyingRemote = false;
+  static DateTime? _ignoreAutoPushUntil;
   static bool _isPushing = false;
   static bool _pendingPushAfterCurrent = false;
+  static String? _lastPushedPayloadHash;
 
   static FirebaseAuth get _auth => FirebaseAuth.instance;
   static FirebaseFirestore get _firestore => FirebaseFirestore.instance;
@@ -67,17 +73,26 @@ class FamilyShareService {
     return prefs.getString(_prefHouseholdId);
   }
 
-  /// 本地 SQLite 有任何新增／修改／刪除時呼叫，800ms 內合併連續改動後自動背景同步上雲端
+  static bool get _shouldSuppressAutoPush {
+    if (_isApplyingRemote) return true;
+    final until = _ignoreAutoPushUntil;
+    if (until != null && DateTime.now().isBefore(until)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// 本地 SQLite 有任何新增／修改／刪除時呼叫，1.2 秒內合併連續改動後自動背景同步上雲端
   static void scheduleAutoPush() {
-    if (_isApplyingRemote) return;
+    if (_shouldSuppressAutoPush) return;
     _autoPushTimer?.cancel();
-    _autoPushTimer = Timer(const Duration(milliseconds: 800), () {
+    _autoPushTimer = Timer(const Duration(milliseconds: 1200), () {
       _executeAutoPush();
     });
   }
 
   static Future<void> _executeAutoPush() async {
-    if (_isApplyingRemote || currentUser == null) return;
+    if (_shouldSuppressAutoPush || currentUser == null) return;
     final householdId = await getSavedHouseholdId();
     if (householdId == null || householdId.isEmpty) return;
 
@@ -88,8 +103,10 @@ class FamilyShareService {
 
     _isPushing = true;
     try {
-      await pushAllLocalToCloud(householdId);
-      debugPrint('✅ 家庭共享已自動背景同步');
+      await pushAllLocalToCloud(
+        explicitHouseholdId: householdId,
+        skipIfUnchanged: true,
+      );
     } catch (e) {
       debugPrint('⚠️ 家庭共享自動同步略過: $e');
     } finally {
@@ -103,10 +120,11 @@ class FamilyShareService {
 
   /// 刪除本地紀錄時，同步刪除 Firestore 對應文件，避免被其他成員重新拉回舊紀錄
   static Future<void> deleteRemoteDoc(String collectionName, int id) async {
-    if (_isApplyingRemote || currentUser == null) return;
+    if (_shouldSuppressAutoPush || currentUser == null) return;
     final householdId = await getSavedHouseholdId();
     if (householdId == null || householdId.isEmpty) return;
     try {
+      _lastPushedPayloadHash = null;
       await _firestore
           .collection('households')
           .doc(householdId)
@@ -246,6 +264,7 @@ class FamilyShareService {
 
   static Future<void> signOut() async {
     await stopRealtimeSync();
+    _lastPushedPayloadHash = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefHouseholdId);
     await prefs.remove(_prefInviteCode);
@@ -293,7 +312,7 @@ class FamilyShareService {
     await prefs.setString(_prefHouseholdId, householdRef.id);
     await prefs.setString(_prefInviteCode, inviteCode);
 
-    await pushAllLocalToCloud(householdRef.id);
+    await pushAllLocalToCloud(explicitHouseholdId: householdRef.id);
     return inviteCode;
   }
 
@@ -342,6 +361,7 @@ class FamilyShareService {
       } catch (_) {}
     }
     await stopRealtimeSync();
+    _lastPushedPayloadHash = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefHouseholdId);
     await prefs.remove(_prefInviteCode);
@@ -351,33 +371,49 @@ class FamilyShareService {
   // 3. 本地 SQLite <-> Firestore 全量同步與即時監聽
   // ---------------------------------------------------------------------------
 
-  static Future<void> pushAllLocalToCloud([String? explicitHouseholdId]) async {
+  static Future<void> pushAllLocalToCloud({
+    String? explicitHouseholdId,
+    bool skipIfUnchanged = false,
+  }) async {
     final householdId = explicitHouseholdId ?? await getSavedHouseholdId();
     if (householdId == null || householdId.isEmpty) return;
 
     final db = await DbHelper.instance.database;
+    final helpers = await db.query('helpers');
+    final histories = await db.query('contract_history');
+    final leaves = await db.query('leave_records');
+    final payrolls = await db.query('payroll_records');
+
+    final payloadJson = jsonEncode({
+      'h': helpers,
+      'c': histories,
+      'l': leaves,
+      'p': payrolls,
+    });
+    final payloadHash = _sha256ofString(payloadJson);
+
+    if (skipIfUnchanged && _lastPushedPayloadHash == payloadHash) {
+      return;
+    }
+
     final baseRef = _firestore.collection('households').doc(householdId);
     final batch = _firestore.batch();
 
-    final helpers = await db.query('helpers');
     for (final row in helpers) {
       final docRef = baseRef.collection('helpers').doc('${row['id']}');
       batch.set(docRef, Map<String, dynamic>.from(row));
     }
 
-    final histories = await db.query('contract_history');
     for (final row in histories) {
       final docRef = baseRef.collection('contract_history').doc('${row['id']}');
       batch.set(docRef, Map<String, dynamic>.from(row));
     }
 
-    final leaves = await db.query('leave_records');
     for (final row in leaves) {
       final docRef = baseRef.collection('leave_records').doc('${row['id']}');
       batch.set(docRef, Map<String, dynamic>.from(row));
     }
 
-    final payrolls = await db.query('payroll_records');
     for (final row in payrolls) {
       final docRef = baseRef.collection('payroll_records').doc('${row['id']}');
       batch.set(docRef, Map<String, dynamic>.from(row));
@@ -385,6 +421,8 @@ class FamilyShareService {
 
     batch.update(baseRef, {'updatedAt': FieldValue.serverTimestamp()});
     await batch.commit();
+    _lastPushedPayloadHash = payloadHash;
+    debugPrint('✅ 家庭共享同步完成');
   }
 
   static Future<void> pullAllCloudToLocal([String? explicitHouseholdId]) async {
@@ -400,6 +438,7 @@ class FamilyShareService {
     final payrollsSnap = await baseRef.collection('payroll_records').get();
 
     _isApplyingRemote = true;
+    _ignoreAutoPushUntil = DateTime.now().add(const Duration(seconds: 2));
     try {
       await db.transaction((txn) async {
         await txn.delete('helpers');
@@ -436,32 +475,55 @@ class FamilyShareService {
           );
         }
       });
+      final helpers = await db.query('helpers');
+      final histories = await db.query('contract_history');
+      final leaves = await db.query('leave_records');
+      final payrolls = await db.query('payroll_records');
+      _lastPushedPayloadHash = _sha256ofString(
+        jsonEncode({'h': helpers, 'c': histories, 'l': leaves, 'p': payrolls}),
+      );
     } finally {
       _isApplyingRemote = false;
     }
   }
 
+  /// 單例監聽器：若已正在監聽同一個 householdId，只更新回調函數而不重建 Firestore 連線
   static Future<void> startRealtimeSync({
     required void Function() onRemoteDataUpdated,
     void Function(FamilyShareInfo info)? onHouseholdUpdated,
   }) async {
-    await stopRealtimeSync();
     final householdId = await getSavedHouseholdId();
     final user = currentUser;
     if (householdId == null || householdId.isEmpty || user == null) {
+      await stopRealtimeSync();
       return;
+    }
+
+    _onRemoteDataUpdatedCallback = onRemoteDataUpdated;
+    if (onHouseholdUpdated != null) {
+      _onHouseholdUpdatedCallback = onHouseholdUpdated;
+    }
+
+    if (_activeListeningHouseholdId == householdId && _helpersSub != null) {
+      return;
+    }
+
+    await stopRealtimeSync();
+    _activeListeningHouseholdId = householdId;
+    _onRemoteDataUpdatedCallback = onRemoteDataUpdated;
+    if (onHouseholdUpdated != null) {
+      _onHouseholdUpdatedCallback = onHouseholdUpdated;
     }
 
     final baseRef = _firestore.collection('households').doc(householdId);
 
-    // 監聽家庭主文件（成員加入、退出或家庭空間被解散時即時更新人數與狀態）
     _householdSub = baseRef.snapshots().listen((docSnap) async {
       final prefs = await SharedPreferences.getInstance();
       if (!docSnap.exists) {
         await prefs.remove(_prefHouseholdId);
         await prefs.remove(_prefInviteCode);
         await stopRealtimeSync();
-        onHouseholdUpdated?.call(
+        _onHouseholdUpdatedCallback?.call(
           FamilyShareInfo(
             isSignedIn: true,
             uid: user.uid,
@@ -478,7 +540,7 @@ class FamilyShareService {
         await prefs.remove(_prefHouseholdId);
         await prefs.remove(_prefInviteCode);
         await stopRealtimeSync();
-        onHouseholdUpdated?.call(
+        _onHouseholdUpdatedCallback?.call(
           FamilyShareInfo(
             isSignedIn: true,
             uid: user.uid,
@@ -494,7 +556,7 @@ class FamilyShareService {
         await prefs.setString(_prefInviteCode, inviteCode);
       }
 
-      onHouseholdUpdated?.call(
+      _onHouseholdUpdatedCallback?.call(
         FamilyShareInfo(
           isSignedIn: true,
           uid: user.uid,
@@ -508,113 +570,62 @@ class FamilyShareService {
       );
     });
 
-    _helpersSub = baseRef.collection('helpers').snapshots().listen((snap) async {
+    Future<void> applyCollectionSnapshot(
+      String tableName,
+      QuerySnapshot<Map<String, dynamic>> snap,
+    ) async {
       if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
       _isApplyingRemote = true;
+      _ignoreAutoPushUntil = DateTime.now().add(const Duration(seconds: 2));
       try {
         final db = await DbHelper.instance.database;
-        for (final change in snap.docChanges) {
-          if (change.type == DocumentChangeType.removed) {
-            final id = int.tryParse(change.doc.id);
-            if (id != null) {
-              await db.delete('helpers', where: 'id = ?', whereArgs: [id]);
+        await db.transaction((txn) async {
+          for (final change in snap.docChanges) {
+            if (change.type == DocumentChangeType.removed) {
+              final id = int.tryParse(change.doc.id);
+              if (id != null) {
+                await txn.delete(tableName, where: 'id = ?', whereArgs: [id]);
+              }
+            } else if (change.doc.data() != null) {
+              await txn.insert(
+                tableName,
+                change.doc.data()!,
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
             }
-          } else if (change.doc.data() != null) {
-            await db.insert(
-              'helpers',
-              change.doc.data()!,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
           }
-        }
+        });
       } finally {
         _isApplyingRemote = false;
       }
-      onRemoteDataUpdated();
-    });
+      _onRemoteDataUpdatedCallback?.call();
+    }
 
-    _historiesSub =
-        baseRef.collection('contract_history').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
-      _isApplyingRemote = true;
-      try {
-        final db = await DbHelper.instance.database;
-        for (final change in snap.docChanges) {
-          if (change.type == DocumentChangeType.removed) {
-            final id = int.tryParse(change.doc.id);
-            if (id != null) {
-              await db.delete('contract_history', where: 'id = ?', whereArgs: [id]);
-            }
-          } else if (change.doc.data() != null) {
-            await db.insert(
-              'contract_history',
-              change.doc.data()!,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-          }
-        }
-      } finally {
-        _isApplyingRemote = false;
-      }
-      onRemoteDataUpdated();
-    });
+    _helpersSub = baseRef
+        .collection('helpers')
+        .snapshots()
+        .listen((snap) => applyCollectionSnapshot('helpers', snap));
 
-    _leavesSub =
-        baseRef.collection('leave_records').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
-      _isApplyingRemote = true;
-      try {
-        final db = await DbHelper.instance.database;
-        for (final change in snap.docChanges) {
-          if (change.type == DocumentChangeType.removed) {
-            final id = int.tryParse(change.doc.id);
-            if (id != null) {
-              await db.delete('leave_records', where: 'id = ?', whereArgs: [id]);
-            }
-          } else if (change.doc.data() != null) {
-            await db.insert(
-              'leave_records',
-              change.doc.data()!,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-          }
-        }
-      } finally {
-        _isApplyingRemote = false;
-      }
-      onRemoteDataUpdated();
-    });
+    _historiesSub = baseRef
+        .collection('contract_history')
+        .snapshots()
+        .listen((snap) => applyCollectionSnapshot('contract_history', snap));
 
-    _payrollsSub =
-        baseRef.collection('payroll_records').snapshots().listen((snap) async {
-      if (snap.metadata.hasPendingWrites || snap.docChanges.isEmpty) return;
-      _isApplyingRemote = true;
-      try {
-        final db = await DbHelper.instance.database;
-        for (final change in snap.docChanges) {
-          if (change.type == DocumentChangeType.removed) {
-            final id = int.tryParse(change.doc.id);
-            if (id != null) {
-              await db.delete('payroll_records', where: 'id = ?', whereArgs: [id]);
-            }
-          } else if (change.doc.data() != null) {
-            await db.insert(
-              'payroll_records',
-              change.doc.data()!,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-          }
-        }
-      } finally {
-        _isApplyingRemote = false;
-      }
-      onRemoteDataUpdated();
-    });
+    _leavesSub = baseRef
+        .collection('leave_records')
+        .snapshots()
+        .listen((snap) => applyCollectionSnapshot('leave_records', snap));
+
+    _payrollsSub = baseRef
+        .collection('payroll_records')
+        .snapshots()
+        .listen((snap) => applyCollectionSnapshot('payroll_records', snap));
   }
 
   static Future<void> stopRealtimeSync() async {
     _autoPushTimer?.cancel();
     _autoPushTimer = null;
+    _activeListeningHouseholdId = null;
     await _householdSub?.cancel();
     await _helpersSub?.cancel();
     await _historiesSub?.cancel();

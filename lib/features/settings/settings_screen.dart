@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -25,15 +26,20 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _autoBackupEnabled = true;
   String _appVersion = '';
-  FamilyShareInfo _familyInfo = const FamilyShareInfo(isSignedIn: false);
-  void Function(void Function())? _dialogSetState;
+  Timer? _syncRefreshDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadAutoBackupSetting();
     _loadAppVersion();
-    _loadFamilyShareStatus();
+    _syncFamilyShareStatus();
+  }
+
+  @override
+  void dispose() {
+    _syncRefreshDebounce?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadAutoBackupSetting() async {
@@ -50,6 +56,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _appVersion = 'v${info.version} (${info.buildNumber})';
       });
     }
+  }
+
+  void _scheduleDebouncedUiRefresh() {
+    _syncRefreshDebounce?.cancel();
+    _syncRefreshDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) {
+        _refreshAllDataAfterSync();
+      }
+    });
   }
 
   /// 雲端還原或家庭共享同步後，統一刷新所有僱員列表與三個主分頁 UI
@@ -75,22 +90,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ref.read(refreshTriggerProvider.notifier).state++;
   }
 
-  Future<void> _loadFamilyShareStatus() async {
+  Future<void> _syncFamilyShareStatus() async {
     final info = await FamilyShareService.getStatus();
-    if (mounted) {
-      setState(() => _familyInfo = info);
-      _dialogSetState?.call(() {});
-    }
+    if (!mounted) return;
+    ref.read(familyShareInfoProvider.notifier).state = info;
     if (info.hasHousehold) {
       await FamilyShareService.startRealtimeSync(
-        onRemoteDataUpdated: () async {
-          if (!mounted) return;
-          await _refreshAllDataAfterSync();
-        },
+        onRemoteDataUpdated: _scheduleDebouncedUiRefresh,
         onHouseholdUpdated: (updatedInfo) {
           if (!mounted) return;
-          setState(() => _familyInfo = updatedInfo);
-          _dialogSetState?.call(() {});
+          ref.read(familyShareInfoProvider.notifier).state = updatedInfo;
         },
       );
     }
@@ -101,291 +110,357 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     String Function(String, String, String) t,
   ) async {
     final inviteCodeController = TextEditingController();
+    final messenger = ScaffoldMessenger.of(context);
 
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
         bool isBusy = false;
 
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            _dialogSetState = setDialogState;
+        return Consumer(
+          builder: (context, dialogRef, _) {
+            final familyInfo = dialogRef.watch(familyShareInfoProvider);
 
-            Future<void> runAction(Future<void> Function() task, String successMsg) async {
-              setDialogState(() => isBusy = true);
-              try {
-                await task();
-                await _loadFamilyShareStatus();
-                if (!dialogContext.mounted) return;
-                setDialogState(() => isBusy = false);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(backgroundColor: Colors.green, content: Text(successMsg)),
-                );
-              } catch (e) {
-                if (!dialogContext.mounted) return;
-                setDialogState(() => isBusy = false);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(backgroundColor: Colors.red, content: Text('$e')),
-                );
-              }
-            }
+            return StatefulBuilder(
+              builder: (context, setDialogState) {
+                Future<void> runAction(
+                  Future<void> Function() task,
+                  String successMsg,
+                ) async {
+                  FocusScope.of(dialogContext).unfocus();
+                  setDialogState(() => isBusy = true);
+                  try {
+                    await task();
+                    await _syncFamilyShareStatus();
+                    if (!dialogContext.mounted) return;
+                    setDialogState(() => isBusy = false);
+                    messenger.showSnackBar(
+                      SnackBar(
+                        backgroundColor: Colors.green,
+                        content: Text(successMsg),
+                      ),
+                    );
+                  } catch (e) {
+                    if (!dialogContext.mounted) return;
+                    setDialogState(() => isBusy = false);
+                    messenger.showSnackBar(
+                      SnackBar(
+                        backgroundColor: Colors.red,
+                        content: Text('$e'),
+                      ),
+                    );
+                  }
+                }
 
-            return AlertDialog(
-              title: Text(t('家庭共享管理', '家庭共享管理', 'Family Sharing')),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (!_familyInfo.isSignedIn) ...[
-                      Text(
-                        t(
-                          '登入後即可建立家庭邀請碼，或輸入家人分享的 6 位數邀請碼，共同管理外傭假期與出糧紀錄。',
-                          '登录后即可建立家庭邀请码，或输入家人分享的 6 位数邀请码，共同管理外佣假期与发薪记录。',
-                          'Sign in to create a family invite code or join an existing household with a 6-digit code.',
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      if (FamilyShareService.supportsAppleSignIn) ...[
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.black,
-                              foregroundColor: Colors.white,
-                            ),
-                            onPressed: isBusy
-                                ? null
-                                : () => runAction(
-                                      () async => await FamilyShareService.signInWithApple(),
-                                      t('已使用 Apple 帳號登入', '已使用 Apple 账号登录', 'Signed in with Apple'),
-                                    ),
-                            icon: const Icon(Icons.apple),
-                            label: Text(t('透過 Apple 登入', '通过 Apple 登录', 'Sign in with Apple')),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: isBusy
-                              ? null
-                              : () => runAction(
-                                    () async => await FamilyShareService.signInWithGoogle(),
-                                    t('已使用 Google 帳號登入', '已使用 Google 账号登录', 'Signed in with Google'),
-                                  ),
-                          icon: const Icon(Icons.g_mobiledata, size: 26),
-                          label: Text(t('透過 Google 登入', '通过 Google 登录', 'Sign in with Google')),
-                        ),
-                      ),
-                    ] else if (!_familyInfo.hasHousehold) ...[
-                      Text(
-                        t(
-                          '已登入：${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
-                          '已登录：${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
-                          'Signed in: ${_familyInfo.email ?? _familyInfo.displayName ?? _familyInfo.uid}',
-                        ),
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: isBusy
-                              ? null
-                              : () => runAction(
-                                    () async => await FamilyShareService
-                                        .createHouseholdAndUploadLocalData(),
-                                    t(
-                                      '已建立家庭共享並上傳現有資料！',
-                                      '已建立家庭共享并上传现有资料！',
-                                      'Household created & data uploaded!',
-                                    ),
-                                  ),
-                          icon: const Icon(Icons.group_add),
-                          label: Text(
+                return AlertDialog(
+                  title: Text(t('家庭共享管理', '家庭共享管理', 'Family Sharing')),
+                  content: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!familyInfo.isSignedIn) ...[
+                          Text(
                             t(
-                              '建立新家庭空間（上傳現有資料）',
-                              '建立新家庭空间（上传现有资料）',
-                              'Create Household (Upload Local Data)',
+                              '登入後即可建立家庭邀請碼，或輸入家人分享的 6 位數邀請碼，共同管理外傭假期與出糧紀錄。',
+                              '登录后即可建立家庭邀请码，或输入家人分享的 6 位数邀请码，共同管理外佣假期与发薪记录。',
+                              'Sign in to create a family invite code or join an existing household with a 6-digit code.',
                             ),
                           ),
-                        ),
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 14),
-                        child: Divider(),
-                      ),
-                      Text(
-                        t('或輸入家人邀請碼加入：', '或输入家人邀请码加入：', 'Or join with an invite code:'),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: inviteCodeController,
-                              keyboardType: TextInputType.number,
-                              maxLength: 6,
-                              decoration: InputDecoration(
-                                counterText: '',
-                                hintText: '123456',
-                                labelText: t('6 位數邀請碼', '6 位数邀请码', '6-Digit Code'),
-                                border: const OutlineInputBorder(),
+                          const SizedBox(height: 16),
+                          if (FamilyShareService.supportsAppleSignIn) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.black,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: isBusy
+                                    ? null
+                                    : () => runAction(
+                                          () async => await FamilyShareService
+                                              .signInWithApple(),
+                                          t(
+                                            '已使用 Apple 帳號登入',
+                                            '已使用 Apple 账号登录',
+                                            'Signed in with Apple',
+                                          ),
+                                        ),
+                                icon: const Icon(Icons.apple),
+                                label: Text(
+                                  t('透過 Apple 登入', '通过 Apple 登录', 'Sign in with Apple'),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => runAction(
+                                        () async => await FamilyShareService
+                                            .signInWithGoogle(),
+                                        t(
+                                          '已使用 Google 帳號登入',
+                                          '已使用 Google 账号登录',
+                                          'Signed in with Google',
+                                        ),
+                                      ),
+                              icon: const Icon(Icons.g_mobiledata, size: 26),
+                              label: Text(
+                                t('透過 Google 登入', '通过 Google 登录', 'Sign in with Google'),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: isBusy
-                                ? null
-                                : () => runAction(
-                                      () async {
-                                        await FamilyShareService.joinHouseholdByCode(
-                                          inviteCodeController.text,
-                                        );
-                                        if (mounted) {
-                                          await _refreshAllDataAfterSync();
-                                        }
-                                      },
-                                      t(
-                                        '已成功加入家庭共享！',
-                                        '已成功加入家庭共享！',
-                                        'Joined family household!',
-                                      ),
-                                    ),
-                            child: Text(t('加入', '加入', 'Join')),
-                          ),
-                        ],
-                      ),
-                    ] else ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              t('家庭邀請碼', '家庭邀请码', 'Family Invite Code'),
-                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                        ] else if (!familyInfo.hasHousehold) ...[
+                          Text(
+                            t(
+                              '已登入：${familyInfo.email ?? familyInfo.displayName ?? familyInfo.uid}',
+                              '已登录：${familyInfo.email ?? familyInfo.displayName ?? familyInfo.uid}',
+                              'Signed in: ${familyInfo.email ?? familyInfo.displayName ?? familyInfo.uid}',
                             ),
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  _familyInfo.inviteCode ?? '------',
-                                  style: TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 4,
-                                    color: Theme.of(context).colorScheme.primary,
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => runAction(
+                                        () async => await FamilyShareService
+                                            .createHouseholdAndUploadLocalData(),
+                                        t(
+                                          '已建立家庭共享並上傳現有資料！',
+                                          '已建立家庭共享并上传现有资料！',
+                                          'Household created & data uploaded!',
+                                        ),
+                                      ),
+                              icon: const Icon(Icons.group_add),
+                              label: Text(
+                                t(
+                                  '建立新家庭空間（上傳現有資料）',
+                                  '建立新家庭空间（上传现有资料）',
+                                  'Create Household (Upload Local Data)',
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 14),
+                            child: Divider(),
+                          ),
+                          Text(
+                            t(
+                              '或輸入家人邀請碼加入：',
+                              '或输入家人邀请码加入：',
+                              'Or join with an invite code:',
+                            ),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: inviteCodeController,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 6,
+                                  decoration: InputDecoration(
+                                    counterText: '',
+                                    hintText: '123456',
+                                    labelText: t('6 位數邀請碼', '6 位数邀请码', '6-Digit Code'),
+                                    border: const OutlineInputBorder(),
                                   ),
                                 ),
-                                IconButton(
-                                  icon: const Icon(Icons.copy),
-                                  tooltip: t('複製邀請碼', '复制邀请码', 'Copy code'),
-                                  onPressed: () {
-                                    if (_familyInfo.inviteCode != null) {
-                                      Clipboard.setData(
-                                        ClipboardData(text: _familyInfo.inviteCode!),
-                                      );
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            t('已複製邀請碼', '已复制邀请码', 'Invite code copied'),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                onPressed: isBusy
+                                    ? null
+                                    : () => runAction(
+                                          () async {
+                                            await FamilyShareService
+                                                .joinHouseholdByCode(
+                                              inviteCodeController.text,
+                                            );
+                                            if (mounted) {
+                                              await _refreshAllDataAfterSync();
+                                            }
+                                          },
+                                          t(
+                                            '已成功加入家庭共享！',
+                                            '已成功加入家庭共享！',
+                                            'Joined family household!',
                                           ),
                                         ),
-                                      );
-                                    }
-                                  },
+                                child: Text(t('加入', '加入', 'Join')),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primary
+                                  .withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  t('家庭邀請碼', '家庭邀请码', 'Family Invite Code'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      familyInfo.inviteCode ?? '------',
+                                      style: TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 4,
+                                        color:
+                                            Theme.of(context).colorScheme.primary,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.copy),
+                                      tooltip: t('複製邀請碼', '复制邀请码', 'Copy code'),
+                                      onPressed: () {
+                                        if (familyInfo.inviteCode != null) {
+                                          Clipboard.setData(
+                                            ClipboardData(
+                                              text: familyInfo.inviteCode!,
+                                            ),
+                                          );
+                                          messenger.showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                t(
+                                                  '已複製邀請碼',
+                                                  '已复制邀请码',
+                                                  'Invite code copied',
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  t(
+                                    '目前家庭成員：${familyInfo.memberCount} 人',
+                                    '目前家庭成员：${familyInfo.memberCount} 人',
+                                    'Active members: ${familyInfo.memberCount}',
+                                  ),
+                                  style: const TextStyle(fontSize: 12),
                                 ),
                               ],
                             ),
-                            Text(
-                              t(
-                                '目前家庭成員：${_familyInfo.memberCount} 人',
-                                '目前家庭成员：${_familyInfo.memberCount} 人',
-                                'Active members: ${_familyInfo.memberCount}',
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => runAction(
+                                        () async => await FamilyShareService
+                                            .pushAllLocalToCloud(),
+                                        t(
+                                          '已將本地資料同步至家庭雲端',
+                                          '已将本地资料同步至家庭云端',
+                                          'Synced local data to family cloud',
+                                        ),
+                                      ),
+                              icon: const Icon(Icons.sync),
+                              label: Text(
+                                t(
+                                  '立即同步本地資料至家庭',
+                                  '立即同步本地资料至家庭',
+                                  'Sync Local Data Now',
+                                ),
                               ),
-                              style: const TextStyle(fontSize: 12),
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: isBusy
-                              ? null
-                              : () => runAction(
-                                    () async => await FamilyShareService.pushAllLocalToCloud(),
-                                    t('已將本地資料同步至家庭雲端', '已将本地资料同步至家庭云端', 'Synced local data to family cloud'),
-                                  ),
-                          icon: const Icon(Icons.sync),
-                          label: Text(t('立即同步本地資料至家庭', '立即同步本地资料至家庭', 'Sync Local Data Now')),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                          onPressed: isBusy
-                              ? null
-                              : () => runAction(
-                                    () async => await FamilyShareService.leaveHousehold(),
-                                    t('已退出家庭共享', '已退出家庭共享', 'Left family household'),
-                                  ),
-                          icon: const Icon(Icons.exit_to_app),
-                          label: Text(t('退出此家庭共享', '退出此家庭共享', 'Leave Household')),
-                        ),
-                      ),
-                    ],
-                    if (isBusy) ...[
-                      const SizedBox(height: 14),
-                      const Center(child: CircularProgressIndicator()),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                if (_familyInfo.isSignedIn)
-                  TextButton(
-                    onPressed: isBusy
-                        ? null
-                        : () => runAction(
-                              () async => await FamilyShareService.signOut(),
-                              t('已登出帳號', '已登出账号', 'Signed out'),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.red,
+                              ),
+                              onPressed: isBusy
+                                  ? null
+                                  : () => runAction(
+                                        () async => await FamilyShareService
+                                            .leaveHousehold(),
+                                        t(
+                                          '已退出家庭共享',
+                                          '已退出家庭共享',
+                                          'Left family household',
+                                        ),
+                                      ),
+                              icon: const Icon(Icons.exit_to_app),
+                              label: Text(
+                                t('退出此家庭共享', '退出此家庭共享', 'Leave Household'),
+                              ),
                             ),
-                    child: Text(
-                      t('登出帳號', '登出账号', 'Sign Out'),
-                      style: const TextStyle(color: Colors.red),
+                          ),
+                        ],
+                        if (isBusy) ...[
+                          const SizedBox(height: 14),
+                          const Center(child: CircularProgressIndicator()),
+                        ],
+                      ],
                     ),
                   ),
-                TextButton(
-                  onPressed: isBusy ? null : () => Navigator.of(dialogContext).pop(),
-                  child: Text(t('關閉', '关闭', 'Close')),
-                ),
-              ],
+                  actions: [
+                    if (familyInfo.isSignedIn)
+                      TextButton(
+                        onPressed: isBusy
+                            ? null
+                            : () => runAction(
+                                  () async => await FamilyShareService.signOut(),
+                                  t('已登出帳號', '已登出账号', 'Signed out'),
+                                ),
+                        child: Text(
+                          t('登出帳號', '登出账号', 'Sign Out'),
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: isBusy
+                          ? null
+                          : () {
+                              FocusScope.of(dialogContext).unfocus();
+                              Navigator.of(dialogContext).pop();
+                            },
+                      child: Text(t('關閉', '关闭', 'Close')),
+                    ),
+                  ],
+                );
+              },
             );
           },
         );
       },
     );
 
-    _dialogSetState = null;
     inviteCodeController.dispose();
   }
 
@@ -433,6 +508,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _showBackupDialog(BuildContext context) {
     final isApple = !kIsWeb && (Platform.isIOS || Platform.isMacOS);
     final cloudName = isApple ? 'iCloud' : 'Google Drive';
+    final messenger = ScaffoldMessenger.of(context);
 
     return showDialog<void>(
       context: context,
@@ -456,8 +532,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (!dialogContext.mounted) return;
                 Navigator.of(dialogContext).pop();
 
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   SnackBar(
                     backgroundColor: ok ? Colors.green : Colors.orange,
                     content: Text(
@@ -472,9 +547,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 );
               } catch (e) {
+                if (!dialogContext.mounted) return;
                 setDialogState(() => isLoading = false);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   SnackBar(
                     backgroundColor: Colors.red,
                     content: Text('${isBackup ? '備份' : '還原'}失敗：$e'),
@@ -541,10 +616,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final strings = AppStrings(settings.language);
     final notifier = ref.read(settingsProvider.notifier);
     final isPro = ref.watch(subscriptionProvider);
-
-    ref.listen<int>(refreshTriggerProvider, (_, __) {
-      _loadFamilyShareStatus();
-    });
+    final familyInfo = ref.watch(familyShareInfoProvider);
 
     String t(String zhHant, String zhHans, String en) => switch (settings.language) {
           AppLanguage.zhHant => zhHant,
@@ -561,11 +633,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       Colors.pink,
     ];
 
-    final familySubtitle = _familyInfo.hasHousehold
+    final familySubtitle = familyInfo.hasHousehold
         ? t(
-            '已開啟共享（邀請碼：${_familyInfo.inviteCode} · ${_familyInfo.memberCount} 人）',
-            '已开启共享（邀请码：${_familyInfo.inviteCode} · ${_familyInfo.memberCount} 人）',
-            'Active (Code: ${_familyInfo.inviteCode} · ${_familyInfo.memberCount} members)',
+            '已開啟共享（邀請碼：${familyInfo.inviteCode} · ${familyInfo.memberCount} 人）',
+            '已开启共享（邀请码：${familyInfo.inviteCode} · ${familyInfo.memberCount} 人）',
+            'Active (Code: ${familyInfo.inviteCode} · ${familyInfo.memberCount} members)',
           )
         : t(
             '登入後可與家人即時共享及共同管理外傭資料',

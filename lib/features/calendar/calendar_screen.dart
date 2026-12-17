@@ -21,6 +21,8 @@ class CalendarScreen extends ConsumerStatefulWidget {
 }
 
 class _CalendarScreenState extends ConsumerState<CalendarScreen> {
+  static const String _halfDayPrefix = '[HALF_DAY]';
+
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
   List<Map<String, dynamic>> _allRecords = [];
@@ -43,6 +45,19 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     if (mounted) {
       setState(() => _allRecords = data);
     }
+  }
+
+  bool _isHalfDayOt(Map<String, dynamic> event) {
+    if (event['type'] != 'OT') return false;
+    final note = (event['note'] as String?) ?? '';
+    return note.startsWith(_halfDayPrefix);
+  }
+
+  String _cleanNote(String rawNote) {
+    if (rawNote.startsWith(_halfDayPrefix)) {
+      return rawNote.substring(_halfDayPrefix.length).trim();
+    }
+    return rawNote.trim();
   }
 
   List<Map<String, dynamic>> _getEventsForDay(DateTime day) {
@@ -98,7 +113,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       case 'UNPAID':
         return strings.tagUnpaid;
       case 'OT':
-        return strings.tagOt;
+        final isHalf = _isHalfDayOt(event);
+        if (strings.lang == AppLanguage.en) {
+          return isHalf ? '${strings.tagOt} (0.5d)' : '${strings.tagOt} (1d)';
+        }
+        return isHalf ? '${strings.tagOt}·半日' : '${strings.tagOt}·全日';
       case 'COMPENSATED':
         return strings.tagCompensated;
       case 'STATUTORY':
@@ -125,17 +144,20 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
     String selectedCategory = 'ANNUAL';
     String compensationMode = 'COMPENSATE';
-    final noteController = TextEditingController();
+    String otDurationMode = 'FULL'; // 'FULL' (1.0日) or 'HALF' (0.5日)
+    String noteText = '';
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
+      builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           final isWorkDay = selectedCategory == 'WORK_DAY';
           final compDays = isStatutoryDay ? 90 : 30;
           final deadlinePreview = DateFormat('yyyy-MM-dd').format(
             _selectedDay.add(Duration(days: compDays)),
           );
+          final otFactor = otDurationMode == 'HALF' ? 0.5 : 1.0;
+          final otAmount = helper.dailyRate * otFactor;
 
           return AlertDialog(
             title: Text(strings.selectRecordType),
@@ -145,7 +167,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   DropdownButtonFormField<String>(
-                    value: selectedCategory,
+                    initialValue: selectedCategory,
                     decoration: const InputDecoration(border: OutlineInputBorder()),
                     items: [
                       DropdownMenuItem(
@@ -209,6 +231,36 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                         },
                       ),
                     ),
+                    if (compensationMode == 'PAY') ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        t('加班時數', '加班时长', 'OT Duration'),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<String>(
+                          segments: [
+                            ButtonSegment<String>(
+                              value: 'HALF',
+                              label: Text(t('半日 (0.5 日)', '半日 (0.5 日)', 'Half Day (0.5d)')),
+                            ),
+                            ButtonSegment<String>(
+                              value: 'FULL',
+                              label: Text(t('全日 (1 日)', '全日 (1 日)', 'Full Day (1d)')),
+                            ),
+                          ],
+                          selected: {otDurationMode},
+                          onSelectionChanged: (sel) {
+                            setDialogState(() => otDurationMode = sel.first);
+                          },
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Container(
                       width: double.infinity,
@@ -235,9 +287,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                           ] else ...[
                             Text(
                               t(
-                                '將計入本月加班費（參考日薪：HK\$ ${helper.dailyRate.toStringAsFixed(1)}）。',
-                                '将计入本月加班费（参考日薪：HK\$ ${helper.dailyRate.toStringAsFixed(1)}）。',
-                                'Added to monthly OT pay (Ref. daily rate: HK\$ ${helper.dailyRate.toStringAsFixed(1)}).',
+                                '將計入本月加班費（${otDurationMode == 'HALF' ? '半日 0.5 日' : '全日 1 日'}：HK\$ ${otAmount.toStringAsFixed(1)}）。',
+                                '将计入本月加班费（${otDurationMode == 'HALF' ? '半日 0.5 日' : '全日 1 日'}：HK\$ ${otAmount.toStringAsFixed(1)}）。',
+                                'Added to monthly OT pay (${otDurationMode == 'HALF' ? 'Half Day 0.5d' : 'Full Day 1d'}: HK\$ ${otAmount.toStringAsFixed(1)}).',
                               ),
                               style: const TextStyle(fontSize: 12),
                             ),
@@ -262,8 +314,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: noteController,
+                  TextFormField(
+                    initialValue: noteText,
+                    onChanged: (val) => noteText = val,
                     decoration: InputDecoration(
                       labelText: strings.noteOptional,
                       border: const OutlineInputBorder(),
@@ -274,11 +327,17 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(context, false),
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.pop(dialogContext, false);
+                },
                 child: Text(strings.cancelBtn),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.pop(dialogContext, true);
+                },
                 child: Text(strings.confirmBtn),
               ),
             ],
@@ -288,6 +347,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
 
     if (confirmed == true) {
+      // 等待對話框退出動畫完全結束及內部 InheritedWidget 卸載後，再觸發跨頁面重建，避免 _dependents.isEmpty 斷言錯誤
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (!mounted) return;
+
       final String dbType;
       if (selectedCategory == 'WORK_DAY') {
         dbType = compensationMode == 'COMPENSATE' ? 'WORK_ON_HOLIDAY' : 'OT';
@@ -300,27 +363,34 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           ? DateFormat('yyyy-MM-dd').format(_selectedDay.add(Duration(days: compDays)))
           : null;
 
+      final rawUserNote = noteText.trim();
+      final finalNote = (dbType == 'OT' && otDurationMode == 'HALF')
+          ? (rawUserNote.isEmpty ? _halfDayPrefix : '$_halfDayPrefix $rawUserNote')
+          : rawUserNote;
+
       await DbHelper.instance.insertLeaveRecord({
         'helper_id': helper.id,
         'date': dateStr,
         'type': dbType,
         'is_compensated': dbType == 'WORK_ON_HOLIDAY' ? 0 : 1,
         'deadline_date': deadlineStr,
-        'note': noteController.text.trim(),
+        'note': finalNote,
       });
+      if (!mounted) return;
       ref.read(leaveDataVersionProvider.notifier).notifyChanged();
       await _loadRecords();
     }
-    noteController.dispose();
   }
 
   Future<void> _deleteRecord(int id) async {
     await DbHelper.instance.deleteLeaveRecord(id);
+    if (!mounted) return;
     ref.read(leaveDataVersionProvider.notifier).notifyChanged();
     await _loadRecords();
   }
 
   Future<void> _compensateLeave(int id, AppStrings strings) async {
+    final messenger = ScaffoldMessenger.of(context);
     final picked = await showDatePicker(
       context: context,
       initialDate: DateTime.now(),
@@ -329,22 +399,24 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
     if (picked == null) return;
 
+    await Future.delayed(const Duration(milliseconds: 200));
+    if (!mounted) return;
+
     final compDateStr = DateFormat('yyyy-MM-dd').format(picked);
     await DbHelper.instance.markLeaveCompensated(id, compDateStr);
+    if (!mounted) return;
     ref.read(leaveDataVersionProvider.notifier).notifyChanged();
     await _loadRecords();
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.lang == AppLanguage.en
-                ? 'Compensated on $compDateStr'
-                : '已安排於 $compDateStr 補假',
-          ),
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.lang == AppLanguage.en
+              ? 'Compensated on $compDateStr'
+              : '已安排於 $compDateStr 補假',
         ),
-      );
-    }
+      ),
+    );
   }
 
   void _changeMonth(int offset) {
@@ -466,13 +538,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       _initAndLoad();
     });
 
-    // 監聽雲端同步、雲端還原或跨頁假期變動，自動重新讀取 SQLite 並重繪月曆
     ref.listen<int>(leaveDataVersionProvider, (_, __) {
       _loadRecords();
     });
 
     ref.listen<int>(refreshTriggerProvider, (_, __) {
-      _initAndLoad();
+      _loadRecords();
     });
 
     final selectedDateStr = DateFormat('yyyy-MM-dd').format(_selectedDay);
@@ -498,12 +569,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // 多於一位外傭時顯示快速切換器
             const HelperSwitcher(
               padding: EdgeInsets.fromLTRB(16, 10, 16, 2),
             ),
-
-            // Apple 原生風格大標題列
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 6),
               child: Row(
@@ -549,8 +617,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 ],
               ),
             ),
-
-            // 星期列
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Row(
@@ -572,8 +638,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                     .toList(),
               ),
             ),
-
-            // Apple 風格月曆網格
             TableCalendar(
               firstDay: DateTime(2020, 1, 1),
               lastDay: DateTime(2035, 12, 31),
@@ -616,10 +680,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 markerBuilder: (context, date, events) => const SizedBox.shrink(),
               ),
             ),
-
             const Divider(height: 1),
-
-            // 選中日期的詳細紀錄
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
               child: Align(
@@ -644,15 +705,21 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                       itemBuilder: (context, index) {
                         final item = dayRecords[index];
                         final type = item['type'] as String;
-                        final note = (item['note'] as String?) ?? '';
+                        final rawNote = (item['note'] as String?) ?? '';
+                        final note = _cleanNote(rawNote);
                         final color = _colorForType(type);
+                        final isHalfOt = _isHalfDayOt(item);
+                        final titleText = type == 'OT'
+                            ? '${strings.leaveTypeLabel(type)} (${isHalfOt ? (strings.lang == AppLanguage.en ? 'Half Day 0.5d' : '半日 0.5 日') : (strings.lang == AppLanguage.en ? 'Full Day 1d' : '全日 1 日')})'
+                            : strings.leaveTypeLabel(type);
+
                         return Card(
                           child: ListTile(
                             leading: CircleAvatar(
                               backgroundColor: color.withValues(alpha: 0.15),
                               child: Icon(Icons.event, color: color),
                             ),
-                            title: Text(strings.leaveTypeLabel(type)),
+                            title: Text(titleText),
                             subtitle: note.isNotEmpty ? Text(note) : null,
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
