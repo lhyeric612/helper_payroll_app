@@ -651,7 +651,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // 0. 訂閱專業版入口
+            // 0. 訂閱專業版入口（正式版已移除免費切換測試開關）
             Card(
               child: ListTile(
                 leading: CircleAvatar(
@@ -681,9 +681,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: Text(
                   isPro
                       ? t(
-                          '已解鎖全部進階功能（點擊可切換回免費版測試）',
-                          '已解锁全部进阶功能（点击可切换回免费版测试）',
-                          'All Pro features unlocked (tap to test Free mode)',
+                          '已解鎖全部進階功能與無廣告體驗',
+                          '已解锁全部进阶功能与无广告体验',
+                          'All Pro features & ad-free experience unlocked',
                         )
                       : t(
                           '解鎖電子簽名、多名僱員、家庭共享、拆帳及結算計算機',
@@ -694,20 +694,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 trailing: isPro
                     ? const Icon(Icons.check_circle, color: Colors.amber)
                     : const Icon(Icons.chevron_right),
-                onTap: () {
-                  if (isPro) {
-                    ref.read(subscriptionProvider.notifier).setPro(false);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          t('已切換回免費版（測試模式）', '已切换回免费版（测试模式）', 'Switched to Free mode (Test Mode)'),
-                        ),
-                      ),
-                    );
-                  } else {
-                    showPaywallSheet(context);
-                  }
-                },
+                onTap: isPro ? null : () => showPaywallSheet(context),
               ),
             ),
             const SizedBox(height: 16),

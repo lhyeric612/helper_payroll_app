@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
 import '../../core/providers/settings_provider.dart';
 import '../../core/providers/subscription_provider.dart';
 
@@ -24,6 +25,113 @@ class PaywallSheet extends ConsumerStatefulWidget {
 
 class _PaywallSheetState extends ConsumerState<PaywallSheet> {
   bool _isYearly = true;
+  bool _isLoadingProducts = true;
+  bool _isPurchasing = false;
+  ProductDetails? _monthlyProduct;
+  ProductDetails? _yearlyProduct;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  Future<void> _loadProducts() async {
+    try {
+      final products = await ref.read(subscriptionProvider.notifier).fetchProducts();
+      if (!mounted) return;
+      for (final p in products) {
+        if (p.id == SubscriptionNotifier.monthlyProductId) {
+          _monthlyProduct = p;
+        } else if (p.id == SubscriptionNotifier.yearlyProductId) {
+          _yearlyProduct = p;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingProducts = false);
+      }
+    }
+  }
+
+  Future<void> _handleSubscribe(String Function(String, String, String) t) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final selectedProduct = _isYearly ? _yearlyProduct : _monthlyProduct;
+
+    if (selectedProduct == null) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.orange,
+          content: Text(
+            t(
+              '暫時無法連線至 App Store 讀取訂閱方案，請稍後再試。',
+              '暂时无法连接至 App Store 读取订阅方案，请稍后再试。',
+              'Unable to load subscription plans from App Store. Please try again later.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isPurchasing = true);
+    try {
+      final started = await ref.read(subscriptionProvider.notifier).buyProduct(selectedProduct);
+      if (!started && mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red,
+            content: Text(
+              t('無法啟動購買流程，請稍後再試。', '无法启动购买流程，请稍后再试。', 'Unable to start purchase flow.'),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red,
+            content: Text('$e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPurchasing = false);
+      }
+    }
+  }
+
+  Future<void> _handleRestore(String Function(String, String, String) t) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isPurchasing = true);
+    try {
+      await ref.read(subscriptionProvider.notifier).restorePurchases();
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              t('正在查詢您的購買紀錄...', '正在查询您的购买记录...', 'Checking your purchase history...'),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red,
+            content: Text('$e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPurchasing = false);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +145,22 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
           AppLanguage.zhHans => zhHans,
           AppLanguage.en => en,
         };
+
+    // 當 StoreKit 購買或恢復成功令 isPro 變成 true 時，自動關閉彈窗
+    ref.listen<bool>(subscriptionProvider, (prev, next) {
+      if (prev == false && next == true && mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).pop();
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.green,
+            content: Text(
+              t('已成功解鎖 Pro 專業版！', '已成功解锁 Pro 专业版！', 'Pro Plan unlocked!'),
+            ),
+          ),
+        );
+      }
+    });
 
     final features = [
       (
@@ -80,6 +204,9 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
         t('移除底部橫幅廣告，享受更簡潔流暢的操作體驗', '移除底部横幅广告，享受更简洁流畅的操作体验', 'Remove bottom banner ads for a cleaner experience'),
       ),
     ];
+
+    final yearlyPriceText = _yearlyProduct?.price ?? 'HK\$ 128';
+    final monthlyPriceText = _monthlyProduct?.price ?? 'HK\$ 18';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -155,7 +282,7 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
               Expanded(
                 child: _PlanCard(
                   title: t('年費方案', '年费方案', 'Yearly'),
-                  price: 'HK\$ 128',
+                  price: yearlyPriceText,
                   period: t('/ 年', '/ 年', '/ year'),
                   badge: t('最抵', '最划算', 'Best Value'),
                   isSelected: _isYearly,
@@ -167,7 +294,7 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
               Expanded(
                 child: _PlanCard(
                   title: t('月費方案', '月费方案', 'Monthly'),
-                  price: 'HK\$ 18',
+                  price: monthlyPriceText,
                   period: t('/ 月', '/ 月', '/ month'),
                   isSelected: !_isYearly,
                   themeColor: themeColor,
@@ -181,36 +308,27 @@ class _PaywallSheetState extends ConsumerState<PaywallSheet> {
             width: double.infinity,
             height: 50,
             child: FilledButton(
-              onPressed: () {
-                ref.read(subscriptionProvider.notifier).setPro(true);
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      t('已解鎖 Pro 專業版（測試模式）', '已解锁 Pro 专业版（测试模式）', 'Pro unlocked (Test Mode)'),
+              onPressed: (_isLoadingProducts || _isPurchasing)
+                  ? null
+                  : () => _handleSubscribe(t),
+              child: _isPurchasing
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      t('免費試用 7 天並訂閱', '免费试用 7 天并订阅', 'Start 7-Day Free Trial'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                     ),
-                  ),
-                );
-              },
-              child: Text(
-                t('免費試用 7 天並訂閱', '免费试用 7 天并订阅', 'Start 7-Day Free Trial'),
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
             ),
           ),
           const SizedBox(height: 8),
           TextButton(
-            onPressed: () {
-              ref.read(subscriptionProvider.notifier).setPro(true);
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    t('已恢復購買紀錄', '已恢复购买记录', 'Purchases restored'),
-                  ),
-                ),
-              );
-            },
+            onPressed: _isPurchasing ? null : () => _handleRestore(t),
             child: Text(
               t('恢復購買 Restore Purchases', '恢复购买 Restore Purchases', 'Restore Purchases'),
               style: TextStyle(

@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>外傭計糧助手 Helper Payroll | 香港外傭薪酬、假期及電子糧單管理</title>
+  <meta name="description" content="專為香港僱主設計的外傭薪酬計算、假期日曆、法定勞工假期提醒、電子簽名糧單與家庭共享管理工具。" />
+  <link rel="icon" type="image/png" href="app_icon.png" />
+  <link rel="apple-touch-icon" href="app_icon.png" />
+  <style>
+    :root {
+      --primary: #0f766e;
+      --primary-soft: #f0fdfa;
+      --text: #111827;
+      --text-muted: #4b5563;
+      --bg: #ffffff;
+      --card: #f9fafb;
+      --border: #e5e7eb;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    /* Header & Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--text);
+      text-decoration: none !important;
+    }
+
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      object-fit: contain;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      padding: 2px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .nav-links a {
+      color: var(--text-muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .lang-btn {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+
+    .lang-btn:hover {
+      opacity: 0.85;
+    }
+
+    /* Hero */
+    .hero {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 68px 20px 56px;
+      text-align: center;
+    }
+
+    .badge {
+      display: inline-block;
+      background: var(--primary-soft);
+      color: var(--primary);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      border: 1px solid var(--border);
+    }
+
+    .hero h1 {
+      font-size: clamp(30px, 5vw, 48px);
+      line-height: 1.2;
+      font-weight: 800;
+      margin-bottom: 18px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .hero p {
+      max-width: 660px;
+      margin: 0 auto 30px;
+      font-size: 17px;
+      color: var(--text-muted);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #0f766e;
+      color: #ffffff !important;
+      padding: 13px 26px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 15px;
+      text-decoration: none !important;
+      transition: transform 0.15s, opacity 0.15s;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.92;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #ffffff;
+      color: var(--text) !important;
+      border: 1px solid var(--border);
+      padding: 13px 24px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 15px;
+      text-decoration: none !important;
+    }
+
+    /* Sections */
+    section {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 52px 20px;
+    }
+
+    .section-title {
+      text-align: center;
+      font-size: 28px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--text);
+    }
+
+    .section-subtitle {
+      text-align: center;
+      color: var(--text-muted);
+      margin-bottom: 36px;
+      font-size: 15px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+
+    .card-icon {
+      font-size: 26px;
+      margin-bottom: 12px;
+      display: inline-block;
+    }
+
+    .card h3 {
+      font-size: 17px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+
+    .card p {
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    /* Pricing */
+    .pricing-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 24px;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .price-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      position: relative;
+    }
+
+    .price-card.featured {
+      border: 2px solid #0f766e;
+      background: #ffffff;
+    }
+
+    .price-tag {
+      position: absolute;
+      top: -12px;
+      right: 20px;
+      background: #0f766e;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .price-amount {
+      font-size: 32px;
+      font-weight: 800;
+      margin: 12px 0 4px;
+      color: var(--text);
+    }
+
+    .price-period {
+      font-size: 14px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .price-list {
+      list-style: none;
+      margin-top: 18px;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    .price-list li {
+      padding: 6px 0;
+      display: flex;
+      gap: 8px;
+    }
+
+    /* Legal & Support Box */
+    .doc-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 32px;
+      margin-bottom: 24px;
+    }
+
+    .doc-card h2 {
+      font-size: 22px;
+      margin-bottom: 14px;
+      color: var(--text);
+    }
+
+    .doc-card h3 {
+      font-size: 16px;
+      margin: 18px 0 8px;
+      color: var(--text);
+    }
+
+    .doc-card p, .doc-card li {
+      font-size: 14px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .doc-card ul {
+      padding-left: 20px;
+      margin-bottom: 12px;
+    }
+
+    .contact-box {
+      background: var(--primary-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      margin-top: 16px;
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      background: #ffffff;
+      padding: 32px 20px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    footer .footer-links {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-bottom: 12px;
+    }
+
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: revert; }
+
+    @media (max-width: 640px) {
+      .nav-links {
+        display: none;
+      }
+      .doc-card {
+        padding: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav-container">
+      <a href="#" class="brand">
+        <img src="app_icon.png" alt="外傭計糧助手 Logo" class="brand-logo" />
+        <span data-lang="zh">外傭計糧助手</span>
+        <span data-lang="en">Helper Payroll</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features"><span data-lang="zh">主要功能</span><span data-lang="en">Features</span></a>
+        <a href="#pricing"><span data-lang="zh">收費方案</span><span data-lang="en">Pricing</span></a>
+        <a href="#support"><span data-lang="zh">技術支援</span><span data-lang="en">Support</span></a>
+        <a href="#privacy"><span data-lang="zh">私隱政策</span><span data-lang="en">Privacy</span></a>
+        <a href="#terms"><span data-lang="zh">使用條款</span><span data-lang="en">Terms</span></a>
+      </nav>
+      <button class="lang-btn" id="langToggle" onclick="toggleLanguage()">English</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <div class="hero">
+      <div class="badge">
+        <span data-lang="zh">專為香港僱主設計 · iOS</span>
+        <span data-lang="en">Designed for Hong Kong Employers · iOS</span>
+      </div>
+      <h1>
+        <span data-lang="zh">輕鬆管理外傭薪酬、<br>假期與電子糧單</span>
+        <span data-lang="en">Effortless Helper Payroll,<br>Leave & E-Signature</span>
+      </h1>
+      <p>
+        <span data-lang="zh">從香港法定勞工假期提醒、半日／全日加班計算，到電子簽名糧單與家庭成員即時共享，一站式幫你記錄清楚每一筆出糧與假期。</span>
+        <span data-lang="en">Track Hong Kong statutory holidays, half-day/full-day OT & leave, e-signed payslips, and real-time family sharing in one clean app.</span>
+      </p>
+      <div class="hero-actions">
+        <a href="#features" class="btn-primary">
+          <span data-lang="zh">了解主要功能</span>
+          <span data-lang="en">Explore Features</span>
+        </a>
+        <a href="#support" class="btn-secondary">
+          <span data-lang="zh">技術支援與聯絡</span>
+          <span data-lang="en">Support & Contact</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Features -->
+    <section id="features">
+      <h2 class="section-title">
+        <span data-lang="zh">核心功能</span>
+        <span data-lang="en">Key Features</span>
+      </h2>
+      <p class="section-subtitle">
+        <span data-lang="zh">貼合香港僱傭條例與日常家庭管理需要</span>
+        <span data-lang="en">Built around Hong Kong Employment Ordinance & daily household needs</span>
+      </p>
+      <div class="grid">
+        <div class="card">
+          <span class="card-icon">📅</span>
+          <h3><span data-lang="zh">假期日曆與勞工假期</span><span data-lang="en">Leave & Statutory Calendar</span></h3>
+          <p>
+            <span data-lang="zh">自動匯入香港法定勞工假期，清晰記錄年假（AL）、病假、無薪假、待補假期限與補假日期。</span>
+            <span data-lang="en">Auto-import Hong Kong statutory holidays and track Annual Leave, Sick Leave, Unpaid Leave, and compensatory leave deadlines.</span>
+          </p>
+        </div>
+        <div class="card">
+          <span class="card-icon">⏱️</span>
+          <h3><span data-lang="zh">半日／全日加班費計算</span><span data-lang="en">Half-Day & Full-Day OT</span></h3>
+          <p>
+            <span data-lang="zh">支援假日開工選擇「補假」或「補錢 (OT)」，靈活設定半日（0.5 日）或全日（1 日），自動計入當月薪酬。</span>
+            <span data-lang="en">Choose time-off or OT pay for holiday work with 0.5-day or 1-day options automatically calculated into monthly payroll.</span>
+          </p>
+        </div>
+        <div class="card">
+          <span class="card-icon">✍️</span>
+          <h3><span data-lang="zh">電子糧單簽名與分享</span><span data-lang="en">E-Sign Payslips & Share</span></h3>
+          <p>
+            <span data-lang="zh">僱員可直接在手機螢幕手寫電子簽名，一鍵匯出清晰糧單圖片並透過 WhatsApp 傳送留底。</span>
+            <span data-lang="en">Collect handwritten e-signatures directly on screen and export high-resolution payslip images to share via WhatsApp.</span>
+          </p>
+        </div>
+        <div class="card">
+          <span class="card-icon">👨‍👩‍👧</span>
+          <h3><span data-lang="zh">家庭共享即時同步</span><span data-lang="en">Real-Time Family Sync</span></h3>
+          <p>
+            <span data-lang="zh">透過 6 位數邀請碼與家人共同管理外傭資料，假期改動與出糧紀錄即時跨裝置同步。</span>
+            <span data-lang="en">Invite family members with a 6-digit code to co-manage helper profiles, leave logs, and payroll in real time.</span>
+          </p>
+        </div>
+        <div class="card">
+          <span class="card-icon">💳</span>
+          <h3><span data-lang="zh">多種付款方式拆帳</span><span data-lang="en">Split Payment Methods</span></h3>
+          <p>
+            <span data-lang="zh">支援轉數快（FPS）、現金、八達通等混合付款方式拆帳記錄，自動核算餘額，一目了然。</span>
+            <span data-lang="en">Split monthly salary payments across FPS, Cash, Octopus, and more with automatic balance calculation.</span>
+          </p>
+        </div>
+        <div class="card">
+          <span class="card-icon">☁️</span>
+          <h3><span data-lang="zh">雲端備份與還原</span><span data-lang="en">Cloud Backup & Restore</span></h3>
+          <p>
+            <span data-lang="zh">支援 iCloud 加密備份與一鍵還原，換機亦唔怕遺失歷史出糧單與簽名紀錄。</span>
+            <span data-lang="en">Keep your records safe with encrypted iCloud backup and easy one-tap restore when switching devices.</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing -->
+    <section id="pricing">
+      <h2 class="section-title">
+        <span data-lang="zh">專業版 Pro 訂閱方案</span>
+        <span data-lang="en">Pro Subscription Plans</span>
+      </h2>
+      <p class="section-subtitle">
+        <span data-lang="zh">基本功能免費使用；升級 Pro 解鎖電子簽名、多名僱員、家庭共享、雲端備份及無廣告體驗。</span>
+        <span data-lang="en">Core features are free. Upgrade to Pro for e-sign, multi-helper, family sharing, cloud backup & ad-free use.</span>
+      </p>
+      <div class="pricing-grid">
+        <div class="price-card">
+          <h3><span data-lang="zh">月費方案</span><span data-lang="en">Pro Monthly</span></h3>
+          <div class="price-amount">HK$ 18 <span class="price-period"><span data-lang="zh">/ 月</span><span data-lang="en">/ month</span></span></div>
+          <ul class="price-list">
+            <li>✓ <span data-lang="zh">解鎖全部進階功能與無廣告</span><span data-lang="en">All Pro features & ad-free</span></li>
+            <li>✓ <span data-lang="zh">可隨時於 App Store 取消</span><span data-lang="en">Cancel anytime in App Store</span></li>
+            <li>✓ <span data-lang="zh">包含 7 天免費試用</span><span data-lang="en">7-day free trial included</span></li>
+          </ul>
+        </div>
+        <div class="price-card featured">
+          <span class="price-tag"><span data-lang="zh">最抵推薦</span><span data-lang="en">Best Value</span></span>
+          <h3><span data-lang="zh">年費方案</span><span data-lang="en">Pro Yearly</span></h3>
+          <div class="price-amount">HK$ 128 <span class="price-period"><span data-lang="zh">/ 年</span><span data-lang="en">/ year</span></span></div>
+          <ul class="price-list">
+            <li>✓ <span data-lang="zh">平均每月僅約 HK$ 10.7（慳約 41%）</span><span data-lang="en">Only ~HK$ 10.7/mo (save ~41%)</span></li>
+            <li>✓ <span data-lang="zh">解鎖全部進階功能與無廣告</span><span data-lang="en">All Pro features & ad-free</span></li>
+            <li>✓ <span data-lang="zh">包含 7 天免費試用</span><span data-lang="en">7-day free trial included</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Support -->
+    <section id="support">
+      <div class="doc-card">
+        <h2>
+          <span data-lang="zh">技術支援與聯絡我們 (Support)</span>
+          <span data-lang="en">Support & Contact</span>
+        </h2>
+        <p>
+          <span data-lang="zh">如您在使用《外傭計糧助手》時遇到任何問題、功能建議、帳單查詢或資料同步協助，歡迎透過電郵聯絡我們，我們一般會於 1 至 2 個工作日內回覆。</span>
+          <span data-lang="en">If you encounter any issues, have feature suggestions, billing inquiries, or need help with syncing, please contact us via email. We typically respond within 1–2 business days.</span>
+        </p>
+        <div class="contact-box">
+          <strong><span data-lang="zh">支援電郵：</span><span data-lang="en">Support Email: </span></strong>
+          <a href="mailto:lhyeric612@gmail.com">lhyeric612@gmail.com</a><br />
+          <strong><span data-lang="zh">官方網站：</span><span data-lang="en">Website: </span></strong>
+          <a href="https://helperpayroll.app">https://helperpayroll.app</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy Policy -->
+    <section id="privacy">
+      <div class="doc-card">
+        <h2>
+          <span data-lang="zh">私隱政策 (Privacy Policy)</span>
+          <span data-lang="en">Privacy Policy</span>
+        </h2>
+        <p><span data-lang="zh">最後更新日期：2026 年 12 月 20 日</span><span data-lang="en">Last Updated: December 20, 2026</span></p>
+
+        <h3><span data-lang="zh">1. 資料收集與儲存</span><span data-lang="en">1. Data Collection & Storage</span></h3>
+        <p>
+          <span data-lang="zh">《外傭計糧助手》非常重視您的個人私隱。您的僱員檔案、薪酬計算、假期紀錄及電子簽名預設僅儲存於您的本機裝置（SQLite）。</span>
+          <span data-lang="en">Helper Payroll respects your privacy. By default, helper profiles, payroll calculations, leave records, and e-signatures are stored locally on your device.</span>
+        </p>
+
+        <h3><span data-lang="zh">2. 雲端備份與家庭共享</span><span data-lang="en">2. Cloud Backup & Family Sharing</span></h3>
+        <p>
+          <span data-lang="zh">當您主動啟用「iCloud 雲端備份」或「家庭共享」功能時，相關資料會透過 Apple iCloud 或 Google Firebase（Authentication / Cloud Firestore）進行加密傳輸與儲存，僅供您本人及獲您邀請加入家庭空間的成員存取。</span>
+          <span data-lang="en">When you choose to enable iCloud Backup or Family Sharing, your data is transmitted securely via Apple iCloud or Google Firebase (Authentication / Cloud Firestore) solely for you and invited household members.</span>
+        </p>
+
+        <h3><span data-lang="zh">3. 廣告服務與第三方工具</span><span data-lang="en">3. Advertising & Third-Party Services</span></h3>
+        <p>
+          <span data-lang="zh">免費版應用程式使用 Google AdMob 顯示橫幅廣告。AdMob 可能會收集匿名裝置資訊或廣告識別碼以提供相關廣告及防止無效流量。升級至專業版（Pro）後，所有廣告將被完全移除。</span>
+          <span data-lang="en">The free tier displays banner ads via Google AdMob, which may process anonymized device data or advertising identifiers. Upgrading to Pro removes all ads completely.</span>
+        </p>
+
+        <h3><span data-lang="zh">4. 帳號與資料刪除</span><span data-lang="en">4. Account & Data Deletion</span></h3>
+        <p>
+          <span data-lang="zh">您可隨時於應用程式內登出或退出家庭共享，或透過電郵聯絡我們要求刪除您的雲端帳戶及相關資料。</span>
+          <span data-lang="en">You may sign out or leave a household at any time within the app, or email us to request deletion of your cloud account and associated data.</span>
+        </p>
+      </div>
+    </section>
+
+    <!-- Terms of Use -->
+    <section id="terms">
+      <div class="doc-card">
+        <h2>
+          <span data-lang="zh">使用條款 (Terms of Use / EULA)</span>
+          <span data-lang="en">Terms of Use (EULA)</span>
+        </h2>
+        <p><span data-lang="zh">最後更新日期：2026 年 12 月 20 日</span><span data-lang="en">Last Updated: December 20, 2026</span></p>
+
+        <h3><span data-lang="zh">1. 自動續期訂閱條款</span><span data-lang="en">1. Auto-Renewable Subscriptions</span></h3>
+        <ul>
+          <li>
+            <span data-lang="zh"><strong>付款方式：</strong>確認購買後，費用將由您的 Apple ID 帳戶扣除。</span>
+            <span data-lang="en"><strong>Payment:</strong> Payment will be charged to your Apple ID account at confirmation of purchase.</span>
+          </li>
+          <li>
+            <span data-lang="zh"><strong>自動續期：</strong>訂閱會自動續期，除非在當前訂閱期結束前至少 24 小時關閉自動續期功能。</span>
+            <span data-lang="en"><strong>Auto-Renewal:</strong> Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period.</span>
+          </li>
+          <li>
+            <span data-lang="zh"><strong>管理與取消：</strong>您可隨時前往 iPhone 的「設定 → 您的名字 → 訂閱項目」管理或取消訂閱。</span>
+            <span data-lang="en"><strong>Management:</strong> You can manage or cancel your subscription anytime in your iPhone Settings → [Your Name] → Subscriptions.</span>
+          </li>
+        </ul>
+
+        <h3><span data-lang="zh">2. 參考性質免責聲明</span><span data-lang="en">2. Disclaimer</span></h3>
+        <p>
+          <span data-lang="zh">本應用程式提供的薪酬、假期及結算計算結果僅供日常記錄與參考之用，不構成正式法律意見。如有疑問，請以香港特別行政區勞工處最新公佈的《僱傭條例》及標準僱傭合約為準。</span>
+          <span data-lang="en">All payroll, leave, and settlement calculations provided by this app are for reference and record-keeping only and do not constitute legal advice. Please refer to the Hong Kong Labour Department for official guidelines.</span>
+        </p>
+
+        <p style="margin-top: 12px;">
+          <span data-lang="zh">標準 Apple 許可協議：</span>
+          <span data-lang="en">Standard Apple EULA: </span>
+          <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" rel="noopener">
+            https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+          </a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-links">
+      <a href="#features"><span data-lang="zh">功能</span><span data-lang="en">Features</span></a>
+      <a href="#pricing"><span data-lang="zh">方案</span><span data-lang="en">Pricing</span></a>
+      <a href="#support"><span data-lang="zh">技術支援</span><span data-lang="en">Support</span></a>
+      <a href="#privacy"><span data-lang="zh">私隱政策</span><span data-lang="en">Privacy Policy</span></a>
+      <a href="#terms"><span data-lang="zh">使用條款</span><span data-lang="en">Terms of Use</span></a>
+    </div>
+    <p>© 2026 外傭計糧助手 Helper Payroll. All rights reserved.</p>
+  </footer>
+
+  <script>
+    function toggleLanguage() {
+      const body = document.body;
+      const btn = document.getElementById('langToggle');
+      const isEn = body.classList.toggle('en');
+      btn.textContent = isEn ? '繁體中文' : 'English';
+      document.documentElement.lang = isEn ? 'en' : 'zh-Hant';
+    }
+  </script>
+</body>
+</html>

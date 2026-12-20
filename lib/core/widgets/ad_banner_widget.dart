@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../providers/subscription_provider.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 
 class AdBannerWidget extends ConsumerStatefulWidget {
   final double rightPadding;
@@ -24,11 +25,12 @@ class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
 
   String get _adUnitId {
     if (Platform.isAndroid) {
-      // Google 官方 Android 測試橫幅 ID
-      return 'ca-app-pub-3940256099942544/6300978111';
+      return 'ca-app-pub-3940256099942544/6300978111'; // Android 測試橫幅 ID
     }
-    // Google 官方 iOS 測試橫幅 ID
-    return 'ca-app-pub-3940256099942544/2934735716';
+    if (kReleaseMode) {
+      return 'ca-app-pub-4642218723347668/9947032266'; // 你的正式 iOS 橫幅 ID
+    }
+    return 'ca-app-pub-3940256099942544/2934735716'; // Google 官方 iOS 測試橫幅 ID
   }
 
   @override

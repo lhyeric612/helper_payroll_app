@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/database/db_helper.dart';
 import 'core/providers/helper_provider.dart';
 import 'core/providers/settings_provider.dart';
@@ -33,12 +35,27 @@ final familyShareInfoProvider = StateProvider<FamilyShareInfo>(
   (ref) => const FamilyShareInfo(isSignedIn: false),
 );
 
+/// iOS Delete App 後會保留 Keychain 內的 Firebase Auth 登入狀態，
+/// 透過 SharedPreferences（重裝後會清空）偵測全新安裝並自動登出。
+Future<void> _clearKeychainIfFirstLaunchAfterReinstall() async {
+  final prefs = await SharedPreferences.getInstance();
+  final hasRunBefore = prefs.getBool('has_run_before') ?? false;
+
+  if (!hasRunBefore) {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+    await prefs.setBool('has_run_before', true);
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    await _clearKeychainIfFirstLaunchAfterReinstall();
   } catch (_) {
     // Firebase 初始化失敗時維持單機離線模式運作
   }
