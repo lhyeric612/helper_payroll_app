@@ -25,6 +25,9 @@ class _AdBannerWidgetState extends ConsumerState<AdBannerWidget> {
 
   String get _adUnitId {
     if (Platform.isAndroid) {
+      if (kReleaseMode) {
+        return 'ca-app-pub-4642218723347668/1020741387'; // 你的正式 Android 橫幅 ID
+      }
       return 'ca-app-pub-3940256099942544/6300978111'; // Android 測試橫幅 ID
     }
     if (kReleaseMode) {

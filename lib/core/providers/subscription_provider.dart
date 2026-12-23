@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb, debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
@@ -6,13 +7,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class SubscriptionNotifier extends Notifier<bool> {
   static const String _prefIsProKey = 'is_pro_subscribed';
-  static const String monthlyProductId = 'com.ericlai.helperPayroll.pro.monthly';
-  static const String yearlyProductId = 'com.ericlai.helperPayroll.pro.yearly';
 
-  static const Set<String> productIds = {
-    monthlyProductId,
-    yearlyProductId,
-  };
+  // iOS App Store (支援大楷) vs Android Google Play (強制全小楷)
+  static String get monthlyProductId {
+    if (!kIsWeb && Platform.isAndroid) {
+      return 'com.ericlai.helperpayroll.pro.monthly';
+    }
+    return 'com.ericlai.helperPayroll.pro.monthly';
+  }
+
+  static String get yearlyProductId {
+    if (!kIsWeb && Platform.isAndroid) {
+      return 'com.ericlai.helperpayroll.pro.yearly';
+    }
+    return 'com.ericlai.helperPayroll.pro.yearly';
+  }
+
+  static Set<String> get productIds => {
+        monthlyProductId,
+        yearlyProductId,
+      };
 
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
 
